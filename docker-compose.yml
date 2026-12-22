@@ -1,0 +1,104 @@
+name: serp-api
+
+# Base stack, production-like: code is baked into the images.
+# `docker compose up` also loads docker-compose.override.yml (dev: bind mounts, Xdebug).
+# Production-like run without the override: docker compose -f docker-compose.yml up -d --build
+
+x-proxy-env: &proxy-env
+  LISTEN_ADDR: ":8090"
+  LOG_LEVEL: ${LOG_LEVEL:-info}   # debug also logs polling routes and pool picks
+  ALLOWED_COUNTRIES: us,gb,de,fr
+  PROXY_GATEWAY: rp.scrapegw.com:6060
+  PROXY_USER: ${PROXY_USER:?set PROXY_USER in .env}
+  PROXY_PASS: ${PROXY_PASS:?set PROXY_PASS in .env}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: serp
+      POSTGRES_USER: serp
+      POSTGRES_PASSWORD: serp
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U serp -d serp"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+  proxy:
+    build: ./proxy
+    command: [ "proxy-service" ]
+    environment: *proxy-env
+    ports: [ "${PROXY_HOST_PORT:-18090}:8090" ]
+    healthcheck:
+      test: [ "CMD", "wget", "-qO-", "http://localhost:8090/healthz" ]
+      interval: 3s
+      retries: 20
+
+  worker:
+    build:
+      context: ./worker
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      PROXY_SERVICE_URL: http://proxy:8090
+      GOOGLE_BASE_URL: https://www.google.com
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
+      MAX_ATTEMPTS: 3
+    depends_on:
+      redis: { condition: service_healthy }
+      proxy: { condition: service_healthy }
+
+  api:
+    build: ./api
+    environment:
+      APP_NAME: serp-api
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:-}
+      APP_URL: http://localhost:8000
+      LOG_CHANNEL: stderr
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: serp
+      DB_USERNAME: serp
+      DB_PASSWORD: serp
+      REDIS_CLIENT: predis
+      REDIS_HOST: redis
+      REDIS_PREFIX: ""
+      CACHE_STORE: redis
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      PROXY_SERVICE_URL: http://proxy:8090
+      SEARCH_DEFAULT_TIMEOUT: 30
+      SEARCH_TEST_MODE: ${SEARCH_TEST_MODE:-false}
+      DEMO_API_KEY: ${DEMO_API_KEY:-sk_test_demo_key_change_me_000000000000}
+    ports: ["${API_HOST_PORT:-8000}:8000"]
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      proxy: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@file_get_contents('http://localhost:8000/up') === false ? 1 : 0);"]
+      interval: 5s
+      retries: 30
+
+  dashboard:
+    build: ./dashboard
+    environment:
+      LARAVEL_URL: http://api:8000
+    ports: ["${WEB_HOST_PORT:-3000}:3000"]
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  pgdata:

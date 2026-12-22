@@ -1,0 +1,37 @@
+# Scraping worker (Python)
+
+**Responsible for:** fetching the Google SERP for a job and parsing it: organic results (position, title, URL, snippet), ads, People also ask, and related searches. It detects blocks and reports them to the Go service.
+
+## Stack
+Python 3.12, asyncio, Playwright + headless Chromium, `selectolax` (lexbor), `redis`, `httpx`.
+
+One Chromium process runs per worker. Each attempt opens its own context in that process, with the proxy and that session's cookies, and closes the context afterwards. Images, fonts, and media are not loaded: the parser needs only the DOM, and all traffic goes through the paid proxy. If Chromium crashes, it is restarted on the next attempt.
+
+## Job flow
+1. `BLPOP serp:jobs`; if the deadline has passed → result `expired`. A job with `test: true` is a single direct attempt, with no proxy and no report to Go (`fetch_mode: direct`).
+2. Up to 3 attempts, each with a new session (`exclude_sessions`):
+   - `POST /v1/leases` → `proxy_url`; on 503, wait `retry_after` if the deadline allows, otherwise `proxy_unavailable`.
+   - The page opens in Chromium with this session's cookie jar (`jar:{session_id}`); after `ok`/`empty`, cookies are saved.
+   - `classify` → outcome.
+   - `ok` → parse; 0 results with a "nothing found" marker → `empty`, otherwise `parse_failed` (HTML in `serp:raw:{id}` for 24 h).
+   - `POST /v1/leases/{id}/report` with the outcome, latency, bytes, and the IP from the `/sorry` page.
+3. `LPUSH serp:result:{id}` (TTL 120 s). Heartbeat is `serp:workers:{id}` every 5 s.
+
+## Classification
+`captcha` (`/sorry`, 429, "unusual traffic"), `consent`, `js_challenge` (`enablejs`), `proxy_error` (502, connection drop), `proxy_auth` (407), `timeout`, `google_5xx`, `ok` / `empty` / `parse_failed`. The worker only names the outcome; Go decides whether to penalize the session. The table is in [FLOW.md §2.2](../../proxy/docs/FLOW.md).
+
+If every attempt failed, the error code depends on where they failed. At least one response from Google yields `upstream_blocked` (502). If every attempt failed on the proxy side, the client gets `proxy_unavailable` (503 with `Retry-After`).
+
+## Result contract
+```json
+{"id","status":"success|empty|failed|expired","error_code":"upstream_blocked|parse_error|proxy_unavailable|timeout|null",
+ "fetch_mode":"browser|direct","final_session_id","total_time_ms","worker_id","parser_version","has_raw_html",
+ "attempts":[{"n","session_id","exit_ip","mode","outcome","http_status","latency_ms","bytes","detail"}],
+ "parsed":{"organic_results":[],"ads":[],"related_questions":[],"related_searches":[]}}
+```
+
+## Parser
+The parser relies on page structure rather than CSS classes, because Google changes classes. The address from `/goto?url=` and `/url?q=` is decoded, and the link origin is written to `link_source`. Selectors and the reasons behind them are in [DECISIONS.md §3](../../proxy/docs/DECISIONS.md). Tests live in `worker/tests` and run against saved HTML pages.
+
+## Settings
+`WORKER_CONCURRENCY`, `MAX_ATTEMPTS`, `ATTEMPT_TIMEOUT` (seconds to load a page, default 20), `GOOGLE_BASE_URL`.

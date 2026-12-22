@@ -1,0 +1,64 @@
+# Development overrides, loaded automatically by `docker compose up`.
+# Each project folder is bind-mounted, so the IDE sees the whole tree and what the
+# containers write into it: api/vendor, dashboard/node_modules, worker/.venv.
+# Production-like run without this file: docker compose -f docker-compose.yml up
+
+services:
+  api:
+    build:
+      context: ./api
+      target: dev
+    environment:
+      SEARCH_TEST_MODE: "true"   # playground "test" searches go out directly, without a proxy
+      APP_ENV: local
+      APP_DEBUG: "true"
+      LOG_CHANNEL: stderr
+      # Xdebug: off | debug | develop,debug | coverage. Debugging starts only with a trigger
+      # (XDEBUG_TRIGGER cookie/param or the browser extension), so normal requests stay fast.
+      XDEBUG_MODE: ${XDEBUG_MODE:-debug}
+      # PhpStorm: Settings → PHP → Servers, name "serp-api", path mapping api/ → /app
+      PHP_IDE_CONFIG: serverName=serp-api
+    volumes:
+      - ./api:/app
+      - composer-cache:/root/.composer/cache
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      start_period: 300s   # the first start runs composer install
+
+  dashboard:
+    build:
+      context: ./dashboard
+      target: dev
+    environment:
+      NODE_ENV: development
+    volumes:
+      - ./dashboard:/app
+      - npm-cache:/root/.npm
+
+  worker:
+    build:
+      context: ./worker
+      target: local
+    volumes:
+      - ./worker:/app
+      - pip-cache:/root/.cache/pip
+
+  proxy:
+    build:
+      context: ./proxy
+      target: dev
+    command: ["go", "run", "./cmd/proxy-service"]
+    volumes:
+      - ./proxy:/src
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+    healthcheck:
+      start_period: 120s   # go run compiles first
+
+volumes:
+  composer-cache:
+  npm-cache:
+  pip-cache:
+  go-mod-cache:
+  go-build-cache:

@@ -1,0 +1,74 @@
+from pathlib import Path
+
+from serp_worker.classify import classify, classify_exception, failure_code, sorry_ip
+from serp_worker.models import Outcome
+from serp_worker.parse import is_empty_serp, parse_serp, resolve_link
+
+FIX = Path(__file__).parent / "fixtures"
+
+
+def read(name: str) -> str:
+    return (FIX / name).read_text()
+
+
+def test_organic_results():
+    p = parse_serp(read("serp_normal.html"))
+    org = p["organic_results"]
+    assert len(org) == 10
+    assert [r["position"] for r in org] == list(range(1, 11))
+    first = org[0]
+    assert first["title"] and first["snippet"] and first["displayed_link"]
+    assert first["link"].startswith("https://") and first["link_source"] == "direct"
+    # every third result in the fixture uses /goto?url=
+    assert org[2]["link_source"] == "goto_decoded" and org[2]["link"].startswith("https://")
+
+
+def test_extras():
+    p = parse_serp(read("serp_normal.html"))
+    assert len(p["ads"]) == 2 and p["ads"][0]["title"]
+    assert len(p["related_questions"]) == 3
+    assert len(p["related_searches"]) == 6
+    # ads are not counted as organic
+    assert all("Sponsored" not in r["title"] for r in p["organic_results"])
+
+
+def test_empty_page():
+    body = read("serp_empty.html")
+    assert parse_serp(body)["organic_results"] == []
+    assert is_empty_serp(body)
+
+
+def test_classify():
+    assert classify(200, "https://www.google.com/search?q=x", read("serp_normal.html")) == Outcome.OK
+    assert classify(429, "https://www.google.com/sorry/index", read("sorry.html")) == Outcome.CAPTCHA
+    assert classify(200, "https://www.google.com/search", read("enablejs.html")) == Outcome.JS_CHALLENGE
+    assert classify(200, "https://consent.google.com/ml?continue=x", "") == Outcome.CONSENT
+    assert classify(502, "https://www.google.com/search", "no peers") == Outcome.PROXY_ERROR
+    assert classify(503, "https://www.google.com/search", "") == Outcome.GOOGLE_5XX
+
+
+def test_classify_exceptions_and_sorry_ip():
+    assert classify_exception(Exception("CONNECT tunnel failed, response 407")) == Outcome.PROXY_AUTH
+    assert classify_exception(TimeoutError("Operation timed out after 10000 ms")) == Outcome.TIMEOUT
+    assert classify_exception(ConnectionError("Failed to connect")) == Outcome.PROXY_ERROR
+    assert sorry_ip("<div>IP address: 100.64.1.9</div>") == "100.64.1.9"
+
+
+def test_resolve_link():
+    assert resolve_link("/url?q=https://a.example/x&sa=U") == ("https://a.example/x", "goto_decoded")
+    assert resolve_link("/search?q=x")[1] == "unresolved"
+
+
+def test_failure_code_blames_proxy_only_when_google_never_answered():
+    assert failure_code(["proxy_error", "proxy_error", "timeout"]) == "proxy_unavailable"
+    assert failure_code(["proxy_error", "captcha", "proxy_error"]) == "upstream_blocked"
+    assert failure_code(["captcha", "captcha", "captcha"]) == "upstream_blocked"
+    assert failure_code(["google_5xx"]) == "upstream_blocked"
+    assert failure_code([]) == "upstream_blocked"
+
+
+def test_job_test_flag():
+    from serp_worker.models import Job
+
+    assert Job.from_dict({"id": "1", "q": "x", "test": True}).test is True
+    assert Job.from_dict({"id": "1", "q": "x"}).test is False

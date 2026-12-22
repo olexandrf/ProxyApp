@@ -1,0 +1,33 @@
+# Code style for proxy-service. Run: make lint (or make fmt to rewrite files).
+version: "2"
+
+linters:
+  default: standard        # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - misspell
+    - revive
+    - unconvert
+    - whitespace
+  settings:
+    errcheck:
+      exclude-functions:
+        - (net/http.ResponseWriter).Write
+        - (*encoding/json.Encoder).Encode
+        - io.WriteString
+        - (*net/http.Server).Shutdown
+        - (io.Closer).Close
+        - (*os.File).Close
+    revive:
+      rules:
+        - name: var-naming
+        - name: receiver-naming
+        - name: indent-error-flow
+        - name: error-strings
+        - name: increment-decrement
+        - name: unexported-return
+          disabled: true
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

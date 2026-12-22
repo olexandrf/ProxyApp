@@ -1,0 +1,3 @@
+redis>=5.0,<7
+selectolax>=1.0
+httpx>=0.27
