@@ -87,6 +87,17 @@ def test_classify_exceptions_and_sorry_ip():
 def test_resolve_link():
     assert resolve_link("/url?q=https://a.example/x&sa=U") == ("https://a.example/x", "goto_decoded")
     assert resolve_link("/search?q=x")[1] == "unresolved"
+    assert resolve_link("/goto?url=")[1] == "unresolved"
+    assert resolve_link("/url?q=/search%3Fq%3Dx")[1] == "unresolved"
+    assert resolve_link("/goto?url=CAESabc") == ("https://www.google.com/goto?url=CAESabc", "goto_encoded")
+
+
+def test_results_with_encoded_links_are_kept():
+    org = parse_serp(read("serp_goto_encoded.html"))["organic_results"]
+    assert [r["title"] for r in org] == ["Coffee Grinder Guide", "Coffee Grinder Video"]
+    assert {r["link_source"] for r in org} == {"goto_encoded"}
+    assert org[1]["link"] == "https://www.google.com/goto?url=CAESexampleTokenTwo&gsessionid=abc123"
+    assert org[0]["displayed_link"] == "https://grinders.example.com › guide" and org[0]["snippet"]
 
 
 def test_failure_code_blames_proxy_only_when_google_never_answered():

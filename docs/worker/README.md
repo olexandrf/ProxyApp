@@ -33,7 +33,7 @@ If every attempt failed, the error code depends on where they failed. At least o
 ```
 
 ## Parser
-The parser relies on page structure and attributes, because Google changes CSS classes. A few class names remain, mostly as fallbacks for snippets and for ad text. The address from `/goto?url=` and `/url?q=` is decoded, and the link origin is written to `link_source`. The selectors are in `worker/serp_worker/parse.py`. Tests live in `worker/tests` and run against saved HTML pages.
+The parser relies on page structure and attributes, because Google changes CSS classes. A few class names remain, mostly as fallbacks for snippets and for ad text. The address from `/goto?url=` and `/url?q=` is decoded, and the link origin is written to `link_source`: `direct`, `goto_decoded`, or `goto_encoded` when Google hides the address behind a token. An encoded link stays a Google address that leads to the site, and `displayed_link` holds what Google shows for it. The selectors are in `worker/serp_worker/parse.py`. Tests live in `worker/tests` and run against saved HTML pages.
 
 ## Settings
 `WORKER_CONCURRENCY`, `MAX_ATTEMPTS`, `ATTEMPT_TIMEOUT` (seconds to load a page, default 20), `GOOGLE_BASE_URL`. Compose takes only `WORKER_CONCURRENCY` from `.env`; `MAX_ATTEMPTS` and `GOOGLE_BASE_URL` are set in `docker-compose.yml`, and `ATTEMPT_TIMEOUT` has to be added there.

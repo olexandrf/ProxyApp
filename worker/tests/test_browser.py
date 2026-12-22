@@ -2,7 +2,9 @@
 
 import asyncio
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -18,6 +20,8 @@ CONSENT = """<h1>Bevor Sie fortfahren</h1>
   <button>Alle akzeptieren</button></form>
 <form action="/consent.google.com/save" method="POST"><input type="hidden" name="set_eom" value="true">
   <button>Alle ablehnen</button></form>"""
+ENCODED = (Path(__file__).parent / "fixtures" / "serp_goto_encoded.html").read_text()
+SECOND_RESULT = '<div id="rso"><a href="https://b.example/"><h3>Late result</h3></a></div>'
 DEAD_CONSENT = '<form action="/consent.google.com/save"><p>no button</p></form>'
 
 
@@ -43,6 +47,15 @@ class FakeGoogle(BaseHTTPRequestHandler):
             self.reply(CONSENT)
         elif path.startswith("/broken"):
             self.reply(DEAD_CONSENT)
+        elif path.startswith("/encoded"):
+            self.reply(ENCODED)
+        elif path.startswith("/reload"):
+            self.reply("<script>setTimeout(() => location.replace('/slow'), 100)</script>")
+        elif path.startswith("/slow"):
+            self.reply(RESULTS + " " * 100_000)
+            self.wfile.flush()
+            time.sleep(1)
+            self.wfile.write(SECOND_RESULT.encode())
         else:
             self.reply(RESULTS, Set_Cookie="__Secure-ENID=abc; Path=/; Secure; HttpOnly; SameSite=Lax")
 
@@ -114,3 +127,14 @@ def test_unanswerable_consent_page_is_reported_as_consent(google):
     page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/broken", google.proxy_url, [], 10, "de"))
     assert classify(page.status, page.url, page.body) == Outcome.CONSENT
     assert page.latency_ms < 5000  # the form itself counts as a settled page
+
+
+def test_empty_block_above_the_results_does_not_hold_the_page(google):
+    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/encoded", google.proxy_url, [], 10, "en"))
+    assert classify(page.status, page.url, page.body) == Outcome.OK
+    assert page.latency_ms < 4000  # the wait for a settled page would end at 5000
+
+
+def test_page_is_read_only_when_all_of_it_has_arrived(google):
+    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/reload", google.proxy_url, [], 10, "en"))
+    assert "Late result" in page.body
