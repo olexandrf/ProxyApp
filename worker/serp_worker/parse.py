@@ -5,10 +5,12 @@ attributes (h3 inside a link, data-hveid containers, data-q, /search? links) wit
 fallback chains.
 """
 
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urljoin, urlparse
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
 from selectolax.lexbor import LexborNode as Node
+
+GOOGLE = "https://www.google.com"
 
 EMPTY_MARKERS = ("did not match any documents", "no results found for")
 
@@ -31,7 +33,11 @@ def _inside(node: Node, *ids: str) -> bool:
 
 
 def resolve_link(href: str) -> tuple[str, str]:
-    """Return (link, link_source). /goto?url= and /url?q= carry the target in the query."""
+    """Return (link, link_source). /goto?url= and /url?q= carry the target in the query.
+
+    Google may put an encoded token there instead of the address. Such a link still leads to the
+    site, but only through Google, so it is kept as a full Google address ("goto_encoded").
+    """
     if href.startswith(("http://", "https://")):
         return href, "direct"
     u = urlparse(href)
@@ -40,6 +46,8 @@ def resolve_link(href: str) -> tuple[str, str]:
         target = (qs.get("url") or qs.get("q") or [""])[0]
         if target.startswith(("http://", "https://")):
             return target, "goto_decoded"
+        if target and not target.startswith("/"):
+            return urljoin(GOOGLE, href), "goto_encoded"
     return href, "unresolved"
 
 

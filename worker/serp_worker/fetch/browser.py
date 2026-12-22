@@ -31,9 +31,10 @@ CONSENT_BUTTONS = (
     f'{CONSENT_FORM} :is(button, input[type="submit"])',
 )
 
-# Any of these means the page has settled: results, a captcha, the "no results" block or
-# the consent form.
-SETTLED_SELECTOR = f"#search, #rso, #captcha-form, #topstuff, {CONSENT_FORM}"
+# Any of these means the page has settled: a result, a captcha, the "no results" block or the
+# consent form. The bare #search, #rso and #topstuff prove nothing: on a results page #topstuff
+# is there but empty, and the frame can arrive before the results do.
+SETTLED_SELECTOR = f"#rso a h3, #search a h3, #captcha-form, #topstuff:not(:empty), {CONSENT_FORM}"
 
 # Playwright reads a timeout of 0 as "no limit", so a spent budget still waits this long.
 MIN_WAIT_MS = 500
@@ -75,8 +76,16 @@ async def add_cookies(ctx: BrowserContext, cookies: list[dict]) -> None:
 
 
 async def wait_settled(page: BrowserPage, timeout_ms: float) -> None:
+    """Waits for one of the known elements, then for the rest of the page's HTML."""
+    start = time.monotonic()
     with contextlib.suppress(Exception):
-        await page.wait_for_selector(SETTLED_SELECTOR, timeout=timeout_ms)
+        # "attached": by default Playwright waits for the first match to be visible, and one
+        # hidden element would hold the page until the timeout.
+        await page.wait_for_selector(SETTLED_SELECTOR, state="attached", timeout=timeout_ms)
+        # Google may reload the page with a script, so the first result can show up while the
+        # others are still on their way.
+        left = max(MIN_WAIT_MS, timeout_ms - (time.monotonic() - start) * 1000)
+        await page.wait_for_load_state("domcontentloaded", timeout=left)
 
 
 async def on_consent_page(page: BrowserPage) -> bool:
