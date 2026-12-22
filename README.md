@@ -34,7 +34,7 @@ The first start takes longer: `composer install`, `npm install`, `pip install` i
 
 A production-like run (code baked into the images, no override): `make prod` or `docker compose -f docker-compose.yml up -d --build`. It still creates the demo user and the demo API key, so it is not ready to be exposed to the internet as is.
 
-The root `.env` reaches only the variables that `docker-compose.yml` names: `PROXY_USER`, `PROXY_PASS`, `WORKER_CONCURRENCY`, `LOG_LEVEL`, `DEMO_API_KEY`, `SEARCH_TEST_MODE` (production-like run only), `APP_KEY`, `XDEBUG_MODE` (dev only), and the ports below. To change any other setting, add it to `environment` of that service.
+The root `.env` reaches only the variables that `docker-compose.yml` names: `PROXY_USER`, `PROXY_PASS`, `WORKER_CONCURRENCY`, `LOG_LEVEL`, `DEMO_API_KEY`, `APP_KEY`, `XDEBUG_MODE` (dev only), and the ports below. To change any other setting, add it to `environment` of that service.
 
 | Service | Address | Port in `.env` |
 |---|---|---|

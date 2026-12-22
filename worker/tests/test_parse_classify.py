@@ -95,10 +95,3 @@ def test_failure_code_blames_proxy_only_when_google_never_answered():
     assert failure_code(["captcha", "captcha", "captcha"]) == "upstream_blocked"
     assert failure_code(["google_5xx"]) == "upstream_blocked"
     assert failure_code([]) == "upstream_blocked"
-
-
-def test_job_test_flag():
-    from serp_worker.models import Job
-
-    assert Job.from_dict({"id": "1", "q": "x", "test": True}).test is True
-    assert Job.from_dict({"id": "1", "q": "x"}).test is False

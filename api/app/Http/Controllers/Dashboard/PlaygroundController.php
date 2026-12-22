@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Dashboard;
 
 use App\Http\Controllers\Controller;
-use App\Http\Requests\PlaygroundSearchRequest;
+use App\Http\Requests\SearchParamsRequest;
 use App\Services\SearchService;
 use Illuminate\Http\JsonResponse;
 
@@ -14,7 +14,7 @@ use Illuminate\Http\JsonResponse;
  */
 class PlaygroundController extends Controller
 {
-    public function search(PlaygroundSearchRequest $request, SearchService $searchService): JsonResponse
+    public function search(SearchParamsRequest $request, SearchService $searchService): JsonResponse
     {
         $outcome = $searchService->run($request->user(), null, $request->toSearchParams(), 'playground');
 

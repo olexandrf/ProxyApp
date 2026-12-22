@@ -143,9 +143,9 @@ class BrowserFetcher:
             return self._browser
 
     async def fetch(
-        self, url: str, proxy_url: str | None, cookies: list[dict], timeout: float, hl: str
+        self, url: str, proxy_url: str, cookies: list[dict], timeout: float, hl: str
     ) -> tuple[Page, list[dict]]:
-        """Opens url through the proxy session, or directly when proxy_url is None (test jobs).
+        """Opens url through the proxy session.
 
         timeout (seconds) covers the whole attempt: page load, consent and waiting for results.
         Returns the page and the cookies it ended with.
@@ -159,7 +159,7 @@ class BrowserFetcher:
             return max(MIN_WAIT_MS, timeout * 1000 - elapsed_ms())
 
         browser = await self._running_browser()
-        ctx = await browser.new_context(proxy=proxy_settings(proxy_url) if proxy_url else None, locale=hl)
+        ctx = await browser.new_context(proxy=proxy_settings(proxy_url), locale=hl)
         try:
             await ctx.route("**/*", block_heavy_resources)
             if cookies:

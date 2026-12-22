@@ -11,7 +11,7 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Validation\Rule;
 
-/** Query parameters of GET /api/search: q, country, hl, page, timeout, no_cache. */
+/** Parameters of GET /api/search and of the dashboard playground: q, country, hl, page, timeout, no_cache. */
 class SearchParamsRequest extends FormRequest
 {
     public function authorize(): bool

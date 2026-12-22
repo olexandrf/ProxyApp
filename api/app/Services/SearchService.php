@@ -87,7 +87,7 @@ readonly class SearchService
     /** The job the worker reads from serp:jobs (contract: docs/worker/README.md). */
     private function jobFor(SearchRequest $searchRequest, SearchParams $params): array
     {
-        $job = [
+        return [
             'id' => $searchRequest->id,
             'q' => $params->query,
             'gl' => $params->country,
@@ -96,11 +96,6 @@ readonly class SearchService
             'deadline_at' => self::isoTime(now()->addSeconds($params->timeoutSec)),
             'enqueued_at' => self::isoTime(now()),
         ];
-        if ($params->testMode) {
-            $job['test'] = true; // the worker fetches directly, without a proxy session
-        }
-
-        return $job;
     }
 
     private function readCache(SearchParams $params): ?array

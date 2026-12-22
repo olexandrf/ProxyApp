@@ -8,7 +8,7 @@ Python 3.12, asyncio, Playwright + headless Chromium, `selectolax` (lexbor), `re
 One Chromium process runs per worker. Each attempt opens its own context in that process, with the proxy and that session's cookies, and closes the context afterwards. Images, fonts, and media are not loaded: the parser needs only the DOM, and all traffic goes through the paid proxy. If Chromium crashes, it is restarted on the next attempt.
 
 ## Job flow
-1. `BLPOP serp:jobs`; if the deadline has passed → result `expired`. A job with `test: true` is a single direct attempt, with no proxy and no report to Go (`fetch_mode: direct`).
+1. `BLPOP serp:jobs`; if the deadline has passed → result `expired`.
 2. Up to 3 attempts, each with a different session (`exclude_sessions`):
    - `POST /v1/leases` → `proxy_url`; on 503, or if Go cannot be reached, wait `retry_after` if the deadline allows, otherwise `proxy_unavailable`. Waiting does not use up an attempt.
    - The page opens in Chromium with this session's cookie jar (`jar:{session_id}`); after `ok`/`empty`, cookies are saved whole, with domain and flags. Chromium refuses `__Secure-` cookies without them.
@@ -27,7 +27,7 @@ If every attempt failed, the error code depends on where they failed. At least o
 ## Result contract
 ```json
 {"id","status":"success|empty|failed|expired","error_code":"upstream_blocked|parse_error|proxy_unavailable|timeout|internal_error|null",
- "fetch_mode":"browser|direct","final_session_id","total_time_ms","worker_id","parser_version","has_raw_html",
+ "fetch_mode":"browser","final_session_id","total_time_ms","worker_id","parser_version","has_raw_html",
  "attempts":[{"n","session_id","exit_ip","mode","outcome","http_status","latency_ms","bytes","detail"}],
  "parsed":{"organic_results":[],"ads":[],"related_questions":[],"related_searches":[]}}
 ```

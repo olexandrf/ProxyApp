@@ -9,7 +9,6 @@ services:
       context: ./api
       target: dev
     environment:
-      SEARCH_TEST_MODE: "true"   # playground "test" searches go out directly, without a proxy
       APP_ENV: local
       APP_DEBUG: "true"
       LOG_CHANNEL: stderr
