@@ -9,7 +9,7 @@ Laravel 13, PHP 8.5, Postgres 16, Redis (predis), Sanctum (dashboard tokens).
 1. The key arrives in the `X-API-Key` header or `Authorization: Bearer`. Only its SHA-256 is stored, and the key is looked up by that hash (`AuthenticateApiKey`). A revoked key gets 403, and exceeding the limit of 60 requests per minute gets 429.
 2. Validation: `q` (required), `country` ∈ us,gb,de,fr, `hl`, `page` 1–10, `timeout` 5–60 s, `no_cache`.
 3. Laravel looks in the cache `serp:cache:{sha1}`. On a hit it records the request with `cache_hit=true` and responds immediately.
-4. Otherwise a `search_requests` row is created with status `pending`, the job is enqueued (`RPUSH serp:jobs`), and Laravel waits for the result (`BLPOP serp:result:{id}`) until the client's timeout plus 2 seconds.
+4. Otherwise a `search_requests` row is created with status `pending`, the job is enqueued (`XADD serp:jobs:stream`), and Laravel waits for the result (`BLPOP serp:result:{id}`) until the client's timeout plus 2 seconds.
 5. When the result arrives, Laravel stores the attempts and the SERP, caches the success, and responds. If there is no result by then, the client gets 504. With `no_cache` the cache is neither read nor written.
 
 ## Contracts
@@ -23,7 +23,7 @@ Laravel 13, PHP 8.5, Postgres 16, Redis (predis), Sanctum (dashboard tokens).
 ```
 **Errors:** `{"error":{"code","message","request_id"}}` — 401 `unauthenticated|invalid_api_key`, 403 `api_key_revoked`, 404 `not_found` (`/api/searches/{id}`), 422 `validation_failed` (also has `fields`), 429 `rate_limited`, 502 `upstream_blocked|parse_error|internal_error`, 503 `proxy_unavailable`, 504 `timeout`.
 
-**Redis job (`serp:jobs`):** `{"id","q","gl","hl","page","deadline_at","enqueued_at"}`. The result is described in [worker](../worker/README.md).
+**Redis job (field `job` of an entry in the stream `serp:jobs:stream`):** `{"id","q","gl","hl","page","deadline_at","enqueued_at"}`. The result is described in [worker](../worker/README.md).
 
 ## Dashboard endpoints (`/api/dashboard/*`, Sanctum Bearer)
 Login, keys, the request feed, metrics, workers, playground, and three `proxy/*` addresses that Laravel forwards to Go. The full list with descriptions is in [URLS.md](../URLS.md).

@@ -6,7 +6,7 @@ proxy sessions, applies cooldowns and retirement rules, and observes the shared 
 
 ## Request Flow
 
-The Laravel API queues a search job in Redis. A worker takes it, requests a lease from the
+The Laravel API queues a search job in a Redis stream. A worker takes it, requests a lease from the
 Go service, fetches Google through the returned `proxy_url`, reports the outcome, and puts
 the parsed result back in Redis. Laravel persists the request and attempts, then responds
 to the client.

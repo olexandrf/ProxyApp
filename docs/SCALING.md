@@ -49,11 +49,12 @@ The goal is more successfully parsed SERPs per second at the same success rate a
 
 | Measure | Status |
 |---|---|
-| A Redis queue that absorbs bursts (its length is not limited, see `queue_full` above); workers are added with `--scale worker=N` | done |
+| A Redis stream that absorbs bursts (its length is not limited, see `queue_full` above); workers are added with `--scale worker=N` | done |
 | `WORKER_CONCURRENCY` tasks per process | done |
 | The worker drops expired jobs | done |
 | If every attempt failed on the proxy side, the client gets 503 `proxy_unavailable` with `Retry-After`, not 502 | done |
-| Redis Streams with a consumer group: acknowledgement, redelivery, priority queues | not done. A job taken by a crashed worker is lost, and the client gets 504 |
+| Redis Streams with a consumer group: a job is confirmed together with its result, and one left by a crashed worker is taken over after about 10 seconds | done |
+| Priority queues | not done |
 
 The worker limit is the number of free sessions. The pool ceiling `POOL_MAX_PER_COUNTRY` should be about 1.5 × workers × `WORKER_CONCURRENCY`: the default of 50 covers about 8 workers with 4 tasks each if all traffic goes to one country. `docker-compose.yml` does not pass this variable to the `proxy` service, so add it to `x-proxy-env` to change it.
 

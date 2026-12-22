@@ -1,7 +1,7 @@
 # Architecture
 
 ```
-Client ──API key──▶ Laravel (api) ──RPUSH serp:jobs──▶ Redis ◀──BLPOP── Python worker ×N
+Client ──API key──▶ Laravel (api) ──XADD serp:jobs:stream──▶ Redis ◀──XREADGROUP── Python worker ×N
                        ▲   │                               │                 │  lease/report
                        │   └──BLPOP serp:result:{id}◀──────┘                 ▼
 Next.js (dashboard) ───┘ (Bearer, BFF)              Go proxy-service ─ health ─▶ ProxyScrape gateway
@@ -21,7 +21,7 @@ Two more documents: [URLS.md](URLS.md) covers which addresses and ports do what,
 ## Path of one request
 
 1. The client calls `GET /api/search`. Laravel checks the key, the rate limit, and the parameters, then looks in the cache.
-2. On a cache miss, Laravel writes the request to Postgres, enqueues a job in `serp:jobs`, and waits for the result in `serp:result:{id}` until the client's timeout plus 2 seconds.
+2. On a cache miss, Laravel writes the request to Postgres, adds a job to the stream `serp:jobs:stream`, and waits for the result in `serp:result:{id}` until the client's timeout plus 2 seconds.
 3. A worker takes the job and makes up to three attempts. For each one it leases a proxy session from Go that this job has not used yet, opens Google through it in Chromium, classifies the outcome, and reports that outcome to Go. A page the parser cannot read, or rejected proxy credentials, ends the job without a retry.
 4. From the outcome, Go decides what to do with the session: return it to the pool, put it on cooldown, or retire it.
 5. The worker puts the result, including every attempt, into Redis. Laravel stores it, caches a successful SERP, and responds to the client.
@@ -30,7 +30,7 @@ Two more documents: [URLS.md](URLS.md) covers which addresses and ports do what,
 
 | Key | Type | Writer | Reader | TTL |
 |---|---|---|---|---|
-| `serp:jobs` | list | api (`RPUSH`) | worker (`BLPOP`) | — |
+| `serp:jobs:stream` | stream, consumer group `workers` | api (`XADD`) | worker (`XREADGROUP`), which deletes the entry when it is done | — |
 | `serp:result:{id}` | list | worker (`LPUSH`) | api (`BLPOP`) | 120 s |
 | `serp:raw:{id}` | string, HTML | worker, only on a parser error | api | 24 h |
 | `serp:cache:{sha1}` | string, JSON | api | api | 10 min |
@@ -53,4 +53,5 @@ The API is stateless, workers are added with `docker compose up --scale worker=N
 - When the provider gateway is down, Go answers a lease with 503 immediately and lets one trial lease through every 10 seconds. Workers do not spend attempts for nothing.
 - Errors are predictable: 502 `upstream_blocked`, `parse_error`, or `internal_error`, 503 `proxy_unavailable`, 504 `timeout`. One format: `{"error": {"code", "message", "request_id"}}`.
 - Successful SERPs are cached for 10 minutes, so repeat requests do not hit Google.
+- A job stays in the stream until its result is handed over. If its worker dies, another one takes it over.
 - A lease has a TTL, so a crashed worker does not hold a session. The worker drops expired jobs.

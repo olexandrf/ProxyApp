@@ -84,7 +84,7 @@ readonly class SearchService
         );
     }
 
-    /** The job the worker reads from serp:jobs (contract: docs/worker/README.md). */
+    /** The job the worker reads from serp:jobs:stream (contract: docs/worker/README.md). */
     private function jobFor(SearchRequest $searchRequest, SearchParams $params): array
     {
         return [

@@ -19,7 +19,8 @@ class Config:
     raw_ttl: int = int(os.getenv("RAW_HTML_TTL", "86400"))
     parser_version: str = "2026.12.2"
 
-    jobs_key: str = "serp:jobs"
+    jobs_key: str = "serp:jobs:stream"
+    jobs_group: str = "workers"
     result_key: str = "serp:result:{id}"
     raw_key: str = "serp:raw:{id}"
     jar_key: str = "jar:{session}"

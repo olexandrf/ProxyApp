@@ -10,6 +10,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Laravel\Sanctum\Sanctum;
+use Predis\Response\ServerException;
 use Tests\TestCase;
 
 class DashboardTest extends TestCase
@@ -27,7 +28,8 @@ class DashboardTest extends TestCase
 
     public function test_stats_overview(): void
     {
-        Redis::shouldReceive('llen')->andReturn(3);
+        Redis::shouldReceive('xlen')->andReturn(5);
+        Redis::shouldReceive('xpending')->andReturn([2, '1-0', '2-0', [['w1', '2']]]);
         Redis::shouldReceive('keys')->andReturn(['serp:workers:w1']);
         Redis::shouldReceive('hgetall')->andReturn(['id' => 'w1', 'busy' => '0']);
 
@@ -37,6 +39,15 @@ class DashboardTest extends TestCase
             ->assertJsonPath('queue_depth', 3)
             ->assertJsonPath('workers_online', 1)
             ->assertJsonCount(5, 'series');
+    }
+
+    public function test_queue_depth_before_the_first_worker_starts(): void
+    {
+        Redis::shouldReceive('xlen')->andReturn(4);
+        Redis::shouldReceive('xpending')->andThrow(new ServerException('NOGROUP No such consumer group'));
+        Redis::shouldReceive('keys')->andReturn([]);
+
+        $this->getJson('/api/dashboard/workers')->assertOk()->assertJsonPath('queue_depth', 4);
     }
 
     public function test_api_key_create_list_revoke(): void

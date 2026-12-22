@@ -95,7 +95,7 @@ The Laravel tests use in-memory SQLite, so they do not touch the Postgres data. 
 **How it scales**
 
 - *More traffic:* the API is stateless, so replicas can run behind a load balancer. Each waiting search holds one PHP process, 16 per replica. Successful results are cached for 10 minutes.
-- *More workers:* `docker compose up -d --scale worker=4`. Workers share one Redis queue and need no other coordination. Each runs `WORKER_CONCURRENCY` searches at once (4 by default).
+- *More workers:* `docker compose up -d --scale worker=4`. Workers share one Redis stream and need no other coordination. Each runs `WORKER_CONCURRENCY` searches at once (4 by default).
 - *More sessions:* a session is only an ID in the proxy username, so Go creates them on demand, up to `POOL_MAX_PER_COUNTRY` (50). The Go service keeps its state in memory and runs as a single replica.
 
 **How it stays easy to maintain**
@@ -109,6 +109,7 @@ The Laravel tests use in-memory SQLite, so they do not touch the Postgres data. 
 - A failed attempt is retried with another session, up to three attempts within the client's timeout.
 - Blocked sessions cool down or retire, and their exit IPs are avoided for 30 minutes.
 - When the gateway is down, Go refuses leases at once and lets one trial through every 10 seconds.
+- A search held by a crashed worker is taken over by another one about 10 seconds later, if the client's timeout still allows an attempt.
 - A session held by a crashed worker is released when its lease expires.
 - Once a search is accepted, the client gets a result or a clear error within its timeout plus about 2 seconds: 502, 503 with `Retry-After`, or 504. Cached searches and history keep working without workers or proxies.
 

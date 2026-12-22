@@ -8,7 +8,7 @@ Python 3.12, asyncio, Playwright + headless Chromium, `selectolax` (lexbor), `re
 One Chromium process runs per worker. Each attempt opens its own context in that process, with the proxy and that session's cookies, and closes the context afterwards. Images, fonts, and media are not loaded: the parser needs only the DOM, and all traffic goes through the paid proxy. If Chromium crashes, it is restarted on the next attempt.
 
 ## Job flow
-1. `BLPOP serp:jobs`; if the deadline has passed → result `expired`.
+1. Take a job from the stream `serp:jobs:stream` (`XREADGROUP`, consumer group `workers`), but first look for one left by a dead worker (see [Queue](#queue)); if the deadline has passed → result `expired`.
 2. Up to 3 attempts, each with a different session (`exclude_sessions`):
    - `POST /v1/leases` → `proxy_url`; on 503, or if Go cannot be reached, wait `retry_after` if the deadline allows, otherwise `proxy_unavailable`. Waiting does not use up an attempt.
    - The page opens in Chromium with this session's cookie jar (`jar:{session_id}`); after `ok`/`empty`, cookies are saved whole, with domain and flags. Chromium refuses `__Secure-` cookies without them.
@@ -17,7 +17,14 @@ One Chromium process runs per worker. Each attempt opens its own context in that
    - `ok` → parse; 0 results with a "nothing found" marker → `empty`, otherwise `parse_failed` (HTML in `serp:raw:{id}` for 24 h).
    - `parse_failed` and `proxy_auth` end the job; any other failure moves on to the next attempt.
    - `POST /v1/leases/{id}/report` with the outcome, latency, bytes (the size of the final HTML, not the billed traffic), and the IP from the `/sorry` page.
-3. `LPUSH serp:result:{id}` (TTL 120 s). Heartbeat is `serp:workers:{id}` every 5 s. If Redis goes away, the worker keeps retrying every second and carries on when it is back.
+3. `LPUSH serp:result:{id}` (TTL 120 s), and in the same transaction confirm and delete the job (`XACK`, `XDEL`). Heartbeat is `serp:workers:{id}` every 5 s. If Redis goes away, the worker keeps retrying every second and carries on when it is back.
+
+## Queue
+- A job stays pending until its result is handed over. While it runs, the worker renews its claim every 3 s (`XCLAIM ... JUSTID`), so a slow search is never given to a second worker while renewals reach Redis.
+- A job nobody has renewed for 10 s belonged to a worker that died. The next free worker takes it over (`XPENDING`, `XCLAIM`). The client's deadline still applies: with no time left the result is `expired`.
+- Delivery is at least once. After a Redis outage longer than 10 s a running job can be fetched twice; the client gets the first result.
+- A job that was delivered 3 times without a result is given up with `internal_error`, so one page that crashes the worker cannot take them all down.
+- The code is in `worker/serp_worker/job_queue.py`.
 
 ## Classification
 `captcha` (`/sorry`, 429, or a captcha form), `consent` (the consent page could not be answered), `js_challenge` (`enablejs`), `proxy_error` (502, connection drop), `proxy_auth` (407), `timeout`, `google_5xx`, `ok` / `empty` / `parse_failed`. Words on the page count only when it is not a results page, because results repeat the user's query. The worker only names the outcome; Go decides whether to penalize the session. The table is in [FLOW.md](../FLOW.md#post-v1leaseslease_idreport).
