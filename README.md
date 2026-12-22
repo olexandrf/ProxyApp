@@ -40,7 +40,7 @@ The root `.env` reaches only the variables that `docker-compose.yml` names: `PRO
 |---|---|---|
 | Dashboard | http://localhost:3000 — `demo@example.com` / `password` (seed user) | `WEB_HOST_PORT` |
 | API | http://localhost:8000 — key `sk_test_demo_key_change_me_000000000000` | `API_HOST_PORT` |
-| Go proxy-service | http://localhost:18090 (8090 inside the network) | `PROXY_HOST_PORT` |
+| Go proxy-service | http://localhost:18090, this machine only (8090 inside the network) | `PROXY_HOST_PORT` |
 | Postgres | 127.0.0.1:5432 | — |
 
 Redis is not published. What answers on each address is described in [docs/URLS.md](docs/URLS.md).
@@ -80,12 +80,15 @@ In the dashboard: Playground → Search, then Overview (feed, metrics) and Proxy
 
 ## Tests
 
+`make test` runs all three:
+
 ```bash
 (cd proxy && go test -race ./...)                          # Go; needs Go 1.23+ on the host
 docker compose run --rm --no-deps worker pytest -q         # worker; dev setup only
+docker compose exec api php artisan test                   # Laravel; dev setup only, needs the stack running
 ```
 
-> **Do not run the Laravel tests (`php artisan test`, the last step of `make test`) against a database you want to keep.** The container's `DB_CONNECTION=pgsql` overrides the in-memory SQLite in `api/phpunit.xml`, and the tests recreate every table. They also do not pass yet: `api/tests/Unit`, which `phpunit.xml` lists, is not in the repository, and the test doubles extend the `readonly` class `SearchDispatcher` without being `readonly` themselves.
+The Laravel tests use in-memory SQLite, so they do not touch the Postgres data. `api/phpunit.xml` overrides the container's database settings, and `api/tests/TestCase.php` stops the run if any other database is configured.
 
 ## Scalability
 

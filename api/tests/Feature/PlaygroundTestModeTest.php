@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\User;
 use App\Services\SearchDispatcher;
+use ArrayObject;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Redis;
 use Laravel\Sanctum\Sanctum;
@@ -16,17 +17,17 @@ class PlaygroundTestModeTest extends TestCase
     use RefreshDatabase;
 
     /** Jobs the fake dispatcher received. */
-    private array $dispatchedJobs = [];
+    private ArrayObject $dispatchedJobs;
 
     protected function setUp(): void
     {
         parent::setUp();
         Sanctum::actingAs(User::factory()->create());
 
-        $jobs = &$this->dispatchedJobs;
-        $this->app->instance(SearchDispatcher::class, new class($jobs) extends SearchDispatcher
+        $this->dispatchedJobs = new ArrayObject;
+        $this->app->instance(SearchDispatcher::class, new readonly class($this->dispatchedJobs) extends SearchDispatcher
         {
-            public function __construct(private array &$jobs) {}
+            public function __construct(private ArrayObject $jobs) {}
 
             public function dispatch(array $job): void
             {
@@ -50,7 +51,7 @@ class PlaygroundTestModeTest extends TestCase
         $this->postJson('/api/dashboard/playground', ['q' => 'coffee', 'test' => true])
             ->assertStatus(422)
             ->assertJsonPath('error.code', 'validation_failed');
-        $this->assertSame([], $this->dispatchedJobs);
+        $this->assertCount(0, $this->dispatchedJobs);
     }
 
     public function test_marks_the_job_and_bypasses_the_cache(): void

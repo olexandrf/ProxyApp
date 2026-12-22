@@ -22,9 +22,9 @@ to the client.
 
 ## HTTP API
 
-The service has no authentication and is meant for the Docker network only. Note that
-`docker-compose.yml` also publishes it on host port 18090; do not leave that port open on a
-server, because a lease contains the proxy password. Responses are
+The service has no authentication and is meant for the Docker network only.
+`docker-compose.yml` also publishes it on 127.0.0.1:18090, for checks from the same machine.
+Do not publish it on other interfaces, because a lease contains the proxy password. Responses are
 JSON and timestamps use RFC 3339 UTC. Errors use `{"error":"<code>","message":"<text>"}`.
 Only `POST /v1/leases` returns the proxy password.
 

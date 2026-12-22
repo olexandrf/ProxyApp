@@ -1,6 +1,6 @@
 # Addresses and ports
 
-Who calls whom: the client talks to Laravel with an API key. The dashboard browser talks only to Next.js, and Next.js forwards requests to Laravel. Workers and Laravel call the Go service; it does not need to be reachable from outside, and port 18090 should be closed on a server: the service has no authentication and returns the proxy password. The worker does not listen on HTTP and talks through Redis.
+Who calls whom: the client talks to Laravel with an API key. The dashboard browser talks only to Next.js, and Next.js forwards requests to Laravel. Workers and Laravel call the Go service; it has no authentication and returns the proxy password, so its host port is published on 127.0.0.1 only. The worker does not listen on HTTP and talks through Redis.
 
 ## Ports
 
@@ -8,7 +8,7 @@ Who calls whom: the client talks to Laravel with an API key. The dashboard brows
 |---|---|---|
 | Dashboard (Next.js) | 3000 | `WEB_HOST_PORT` |
 | Laravel API | 8000 | `API_HOST_PORT` |
-| Go proxy-service | 18090 (8090 inside the network) | `PROXY_HOST_PORT` |
+| Go proxy-service | 127.0.0.1:18090 (8090 inside the network) | `PROXY_HOST_PORT` |
 | Postgres | 127.0.0.1:5432 | — |
 | Redis | not published (6379 inside the network) | — |
 | Xdebug, dev only | 9003, the connection goes from the container to the host | — |
