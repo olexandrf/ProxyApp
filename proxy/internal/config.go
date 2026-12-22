@@ -1,5 +1,5 @@
 // Config: reads the proxy-service configuration from environment variables.
-// Names and defaults follow docs/FLOW.md §7.
+// Names and defaults follow docs/FLOW.md.
 
 package internal
 

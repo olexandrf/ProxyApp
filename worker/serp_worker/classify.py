@@ -1,4 +1,4 @@
-"""Turn a fetched page into an Outcome (taxonomy: proxy/docs/FLOW.md §2.2).
+"""Turn a fetched page into an Outcome (taxonomy: docs/FLOW.md).
 
 The worker reports facts; the Go service decides penalties.
 """

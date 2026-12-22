@@ -2,7 +2,7 @@ package internal
 
 import "time"
 
-// Policy holds cooldown lengths (docs/FLOW.md §4.2).
+// Policy holds cooldown lengths (docs/FLOW.md).
 type Policy struct {
 	CooldownProxyError time.Duration // doubled on each further strike
 	CooldownTimeout    time.Duration // doubled on each further strike

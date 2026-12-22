@@ -2,7 +2,7 @@
 
 Google's class names are obfuscated and change, so the parser anchors on structure and
 attributes (h3 inside a link, data-hveid containers, data-q, /search? links) with
-fallback chains (proxy/docs/DECISIONS.md §3 "Парсер").
+fallback chains.
 """
 
 from urllib.parse import parse_qs, urlparse

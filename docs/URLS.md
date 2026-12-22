@@ -1,6 +1,6 @@
 # Addresses and ports
 
-Who calls whom: the client talks to Laravel with an API key. The dashboard browser talks only to Next.js, and Next.js forwards requests to Laravel. Workers and Laravel call the Go service; it does not need to be reachable from outside. The worker does not listen on HTTP and talks through Redis.
+Who calls whom: the client talks to Laravel with an API key. The dashboard browser talks only to Next.js, and Next.js forwards requests to Laravel. Workers and Laravel call the Go service; it does not need to be reachable from outside, and port 18090 should be closed on a server: the service has no authentication and returns the proxy password. The worker does not listen on HTTP and talks through Redis.
 
 ## Ports
 
@@ -19,8 +19,8 @@ Laravel, `http://localhost:8000`. The key is sent in `X-API-Key` or `Authorizati
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/api/search?q=&country=&hl=&page=&timeout=&no_cache=` | Search. Waits for the result and returns 200. Errors: 401, 403, 422, 429, 502, 503 with `Retry-After`, 504 |
-| GET | `/api/searches/{id}` | A past search owned by the key. 200 with the SERP, 202 while the request is in progress, 404 or the original error |
+| GET | `/api/search?q=&country=&hl=&page=&timeout=&no_cache=` | Search. Waits for the result and returns 200. Defaults: `country=us`, `hl=en`, `page=1`, `timeout=30`. Errors: 401, 403, 422, 429, 502, 503 with `Retry-After`, 504 |
+| GET | `/api/searches/{id}` | A past search of the user who owns the key. 200 with the SERP, 202 while the request is in progress, 404 or the original error |
 | GET | `/up` | Whether Laravel is alive. Used by the compose healthcheck |
 
 ## Dashboard: Next.js
@@ -46,7 +46,7 @@ Only the Next.js server calls these addresses, with a Sanctum token. Everything 
 | GET | `/me` | Current user |
 | GET, POST | `/keys` | List keys and create one. A new key is shown once |
 | DELETE | `/keys/{id}` | Revoke a key |
-| GET | `/requests` | Request feed |
+| GET | `/requests?limit=50&status=` | Request feed, at most 200 |
 | GET | `/requests/{id}` | A request with its attempts and result |
 | GET | `/requests/{id}/raw` | Raw HTML. Present only after a parser error, stored for 24 hours |
 | GET | `/stats?window=15` | Success rate, p50 and p95, attempts, cache, and queue depth over a window in minutes |
@@ -58,15 +58,15 @@ Only the Next.js server calls these addresses, with a Sanctum token. Everything 
 
 ## Go proxy-service
 
-Inside the network `http://proxy:8090`, from the host `http://localhost:18090`. No authentication. Routes: `proxy/internal/router.go`. Fields and logic are described in [proxy/docs/FLOW.md](../proxy/docs/FLOW.md).
+Inside the network `http://proxy:8090`, from the host `http://localhost:18090`. No authentication. Routes: `proxy/internal/router.go`. Fields and logic are described in [FLOW.md](FLOW.md).
 
 | Method | Path | Caller | What it does |
 |---|---|---|---|
-| POST | `/v1/leases` | worker, before every attempt | Issues a session and `proxy_url`. 400 on a bad request, 503 with `Retry-After` when the gateway is down, traffic is exhausted, or the pool is exhausted |
+| POST | `/v1/leases` | worker, before every attempt | Issues a session and `proxy_url`. 400 on a bad request, 503 with `Retry-After` when the gateway is down or the pool is exhausted |
 | POST | `/v1/leases/{id}/report` | worker, after an attempt | Accepts the outcome, releases the lease, and decides whether to penalize the session. A repeated report is safe |
 | GET | `/v1/sessions?state=&country=&limit=` | Laravel | Session list without passwords |
 | GET | `/v1/stats` | Laravel | Pool by state and country, outcomes over 5 minutes, traffic spent on gateway probes |
-| GET | `/v1/endpoint/health` | Laravel | Gateway status, measurement history, provider account data |
+| GET | `/v1/endpoint/health` | Laravel | Gateway status, success rate, latency, and the last 50 measurements |
 | GET | `/healthz` | compose healthcheck | Whether the process is alive |
 | GET | `/metrics` | Prometheus | `proxy_*` metrics |
 
