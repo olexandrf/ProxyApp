@@ -1,7 +1,7 @@
 """Worker loop: BLPOP a job -> lease a proxy session -> fetch in Chromium -> classify -> report ->
 parse -> LPUSH the result. Several jobs run concurrently (WORKER_CONCURRENCY).
 
-Flow and contracts: docs/worker/README.md, proxy/docs/FLOW.md §1.
+Flow and contracts: docs/worker/README.md, docs/FLOW.md.
 """
 
 import asyncio

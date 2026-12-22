@@ -1,5 +1,5 @@
 // Sessions: manages the pool of sticky proxy sessions: lease, report,
-// cooldown, retirement and per-IP penalties (docs/FLOW.md §2, §4, §6).
+// cooldown, retirement and per-IP penalties (docs/FLOW.md).
 
 package internal
 
@@ -37,7 +37,7 @@ var validOutcomes = map[Outcome]bool{
 	OutcomeGeoMismatch: true, OutcomeGoogle5xx: true, OutcomeParseFailed: true, OutcomeUnused: true,
 }
 
-// Retirement reasons (docs/FLOW.md §2.3).
+// Retirement reasons (docs/FLOW.md).
 const (
 	RetireMaxAge        = "max_age"
 	RetireMaxUses       = "max_uses"

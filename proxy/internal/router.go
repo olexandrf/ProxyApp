@@ -1,4 +1,4 @@
-// HTTP API: exposes the HTTP API described in docs/FLOW.md §2.
+// HTTP API: exposes the HTTP API described in docs/FLOW.md.
 
 package internal
 

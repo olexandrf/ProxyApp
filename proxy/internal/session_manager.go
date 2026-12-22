@@ -381,7 +381,7 @@ func (m *Manager) penalizeSessionLocked(s *Session, o Outcome, now time.Time) {
 	}
 	cd := m.cfg.Policy.Cooldown(o, s.Strikes, m.rnd)
 	// Cooling only pays off if the session can still work afterwards; otherwise a
-	// new session (free) is the better deal (docs/FLOW.md §4.1).
+	// new session (free) is the better deal (docs/FLOW.md).
 	if m.expiresAt(s, now).Sub(now) >= cd+m.cfg.MinUsefulLife {
 		s.State, s.Reason = StateCooling, string(o)
 		s.CooldownUntil = now.Add(cd)

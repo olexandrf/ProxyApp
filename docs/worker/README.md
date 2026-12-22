@@ -9,29 +9,30 @@ One Chromium process runs per worker. Each attempt opens its own context in that
 
 ## Job flow
 1. `BLPOP serp:jobs`; if the deadline has passed → result `expired`. A job with `test: true` is a single direct attempt, with no proxy and no report to Go (`fetch_mode: direct`).
-2. Up to 3 attempts, each with a new session (`exclude_sessions`):
-   - `POST /v1/leases` → `proxy_url`; on 503, wait `retry_after` if the deadline allows, otherwise `proxy_unavailable`.
+2. Up to 3 attempts, each with a different session (`exclude_sessions`):
+   - `POST /v1/leases` → `proxy_url`; on 503, or if Go cannot be reached, wait `retry_after` if the deadline allows, otherwise `proxy_unavailable`. Waiting does not use up an attempt.
    - The page opens in Chromium with this session's cookie jar (`jar:{session_id}`); after `ok`/`empty`, cookies are saved.
    - `classify` → outcome.
    - `ok` → parse; 0 results with a "nothing found" marker → `empty`, otherwise `parse_failed` (HTML in `serp:raw:{id}` for 24 h).
-   - `POST /v1/leases/{id}/report` with the outcome, latency, bytes, and the IP from the `/sorry` page.
+   - `parse_failed` and `proxy_auth` end the job; any other failure moves on to the next attempt.
+   - `POST /v1/leases/{id}/report` with the outcome, latency, bytes (the size of the final HTML, not the billed traffic), and the IP from the `/sorry` page.
 3. `LPUSH serp:result:{id}` (TTL 120 s). Heartbeat is `serp:workers:{id}` every 5 s.
 
 ## Classification
-`captcha` (`/sorry`, 429, "unusual traffic"), `consent`, `js_challenge` (`enablejs`), `proxy_error` (502, connection drop), `proxy_auth` (407), `timeout`, `google_5xx`, `ok` / `empty` / `parse_failed`. The worker only names the outcome; Go decides whether to penalize the session. The table is in [FLOW.md §2.2](../../proxy/docs/FLOW.md).
+`captcha` (`/sorry`, 429, "unusual traffic"), `consent`, `js_challenge` (`enablejs`), `proxy_error` (502, connection drop), `proxy_auth` (407), `timeout`, `google_5xx`, `ok` / `empty` / `parse_failed`. The worker only names the outcome; Go decides whether to penalize the session. The table is in [FLOW.md](../FLOW.md#post-v1leaseslease_idreport).
 
-If every attempt failed, the error code depends on where they failed. At least one response from Google yields `upstream_blocked` (502). If every attempt failed on the proxy side, the client gets `proxy_unavailable` (503 with `Retry-After`).
+If every attempt failed, the error code depends on where they failed. At least one response from Google yields `upstream_blocked` (502). If every attempt failed on the proxy side, the client gets `proxy_unavailable` (503 with `Retry-After`). If time runs out between attempts, or the last one times out with no time left, the code is `timeout` (504). An unexpected exception in the worker gives `internal_error` (502).
 
 ## Result contract
 ```json
-{"id","status":"success|empty|failed|expired","error_code":"upstream_blocked|parse_error|proxy_unavailable|timeout|null",
+{"id","status":"success|empty|failed|expired","error_code":"upstream_blocked|parse_error|proxy_unavailable|timeout|internal_error|null",
  "fetch_mode":"browser|direct","final_session_id","total_time_ms","worker_id","parser_version","has_raw_html",
  "attempts":[{"n","session_id","exit_ip","mode","outcome","http_status","latency_ms","bytes","detail"}],
  "parsed":{"organic_results":[],"ads":[],"related_questions":[],"related_searches":[]}}
 ```
 
 ## Parser
-The parser relies on page structure rather than CSS classes, because Google changes classes. The address from `/goto?url=` and `/url?q=` is decoded, and the link origin is written to `link_source`. Selectors and the reasons behind them are in [DECISIONS.md §3](../../proxy/docs/DECISIONS.md). Tests live in `worker/tests` and run against saved HTML pages.
+The parser relies on page structure and attributes, because Google changes CSS classes. A few class names remain, mostly as fallbacks for snippets and for ad text. The address from `/goto?url=` and `/url?q=` is decoded, and the link origin is written to `link_source`. The selectors are in `worker/serp_worker/parse.py`. Tests live in `worker/tests` and run against saved HTML pages.
 
 ## Settings
-`WORKER_CONCURRENCY`, `MAX_ATTEMPTS`, `ATTEMPT_TIMEOUT` (seconds to load a page, default 20), `GOOGLE_BASE_URL`.
+`WORKER_CONCURRENCY`, `MAX_ATTEMPTS`, `ATTEMPT_TIMEOUT` (seconds to load a page, default 20), `GOOGLE_BASE_URL`. Compose takes only `WORKER_CONCURRENCY` from `.env`; `MAX_ATTEMPTS` and `GOOGLE_BASE_URL` are set in `docker-compose.yml`, and `ATTEMPT_TIMEOUT` has to be added there.
