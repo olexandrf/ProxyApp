@@ -106,10 +106,28 @@ func TestFailuresRightAfterACheckShareIt(t *testing.T) {
 	}
 }
 
+func TestFailureRightAfterACheckIsCheckedOnceTheGapPasses(t *testing.T) {
+	prober := &scriptedProber{done: make(chan struct{})}
+	svc, checker := newTestService(t, prober)
+	svc.MinProbeGap = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go svc.Run(ctx)
+	waitProbes(t, prober, 1) // startup
+
+	checker.ObservePassive(false, ReasonTimeout, 0, time.Now())
+	checker.ObservePassive(false, ReasonTimeout, 0, time.Now())
+	waitProbes(t, prober, 2) // long before the hourly schedule
+	time.Sleep(150 * time.Millisecond)
+	if n := prober.count(); n != 2 {
+		t.Fatalf("both failures share one check, got %d checks", n)
+	}
+}
+
 func TestRechecksFasterWhileDownThenBackToSchedule(t *testing.T) {
 	down := errors.New("dial tcp: connection refused")
-	// Three failed requests in a row (DownAfter) mark the gateway down. The startup check
-	// fails too, later ones succeed: re-checks run every RecheckWhileDown until it is up.
+	// Three failed requests in a row (DownAfter), confirmed by a failed startup check, mark
+	// the gateway down. Later checks succeed: re-checks run every RecheckWhileDown until it is up.
 	prober := &scriptedProber{results: []error{down}, done: make(chan struct{})}
 	svc, checker := newTestService(t, prober)
 	for i := 0; i < 3; i++ {

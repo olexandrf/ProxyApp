@@ -100,8 +100,12 @@ func (s *Service) sessionMaintenanceLoop(ctx context.Context) {
 // a sticky session: session health is learned from worker reports, not paid probe traffic.
 func (s *Service) gatewayHealthLoop(ctx context.Context) {
 	s.ProbeGateway(ctx, "startup")
+	requested := false // a failed report is waiting for MinProbeGap to pass
 	for {
 		interval, trigger := s.nextProbe()
+		if requested {
+			interval, trigger = min(interval, s.untilProbeAllowed()), "failed request"
+		}
 		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
@@ -110,11 +114,13 @@ func (s *Service) gatewayHealthLoop(ctx context.Context) {
 		case <-timer.C:
 		case <-s.Health.ProbeRequests():
 			timer.Stop()
-			if s.probedRecently() {
-				continue // the recent check already covers this failed report
+			if s.untilProbeAllowed() > 0 {
+				requested = true // check as soon as the gap allows, once for all of them
+				continue
 			}
 			trigger = "failed request"
 		}
+		requested = false
 		s.ProbeGateway(ctx, trigger)
 	}
 }
@@ -126,8 +132,9 @@ func (s *Service) nextProbe() (interval time.Duration, trigger string) {
 	return s.ProbeEvery, "schedule"
 }
 
-func (s *Service) probedRecently() bool {
-	return s.Clock.Now().Sub(s.lastProbeAt) < s.MinProbeGap
+// untilProbeAllowed is how long to wait before MinProbeGap permits another probe.
+func (s *Service) untilProbeAllowed() time.Duration {
+	return max(0, s.MinProbeGap-s.Clock.Now().Sub(s.lastProbeAt))
 }
 
 // ProbeGateway sends one request through the gateway with a rotating IP. The URL has no

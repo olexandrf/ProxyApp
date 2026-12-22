@@ -1,0 +1,109 @@
+"""The browser fetcher against a local site that behaves like Google. Needs Chromium (in the worker image)."""
+
+import asyncio
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from playwright.async_api import Error as PlaywrightError
+
+from serp_worker.classify import classify
+from serp_worker.fetch.browser import BrowserFetcher
+from serp_worker.models import Outcome
+
+RESULTS = '<div id="search"><div id="rso"><a href="https://a.example/"><h3>Result</h3></a></div></div>'
+CONSENT = """<h1>Bevor Sie fortfahren</h1>
+<form action="/consent.google.com/save" method="POST"><input type="hidden" name="set_eom" value="false">
+  <button>Alle akzeptieren</button></form>
+<form action="/consent.google.com/save" method="POST"><input type="hidden" name="set_eom" value="true">
+  <button>Alle ablehnen</button></form>"""
+DEAD_CONSENT = '<form action="/consent.google.com/save"><p>no button</p></form>'
+
+
+class FakeGoogle(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def reply(self, body: str = "", status: int = 200, **headers: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        for name, value in headers.items():
+            self.send_header(name.replace("_", "-"), value)
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+    def do_GET(self):
+        self.server.cookies_seen.append(self.headers.get("Cookie") or "")
+        if self.path.startswith("/de") and "SOCS=" not in self.server.cookies_seen[-1]:
+            self.reply(CONSENT)
+        elif self.path.startswith("/broken"):
+            self.reply(DEAD_CONSENT)
+        else:
+            self.reply(RESULTS, Set_Cookie="__Secure-ENID=abc; Path=/; Secure; HttpOnly; SameSite=Lax")
+
+    def do_POST(self):
+        form = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.server.answers.append(form)
+        self.reply(status=303, Location="/de", Set_Cookie="SOCS=rejected; Path=/; Secure")
+
+
+@pytest.fixture
+def google():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGoogle)
+    server.cookies_seen, server.answers = [], []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # Chromium treats localhost as a secure origin, so Secure cookies work without TLS.
+    server.url = f"http://localhost:{server.server_port}"
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def run(scenario):
+    async def with_browser():
+        fetcher = BrowserFetcher()
+        try:
+            await fetcher.start()
+        except PlaywrightError as e:
+            pytest.skip(f"Chromium cannot start: {e.message.splitlines()[0]}")
+        try:
+            return await scenario(fetcher)
+        finally:
+            await fetcher.close()
+
+    return asyncio.run(with_browser())
+
+
+def test_secure_cookies_survive_reuse_of_the_session(google):
+    async def scenario(fetcher):
+        first, jar = await fetcher.fetch(google.url + "/us", None, [], 10, "en")
+        second, _ = await fetcher.fetch(google.url + "/us", None, jar, 10, "en")
+        return first, jar, second
+
+    first, jar, second = run(scenario)
+    assert first.error is None and second.error is None
+    assert jar[0]["name"] == "__Secure-ENID" and jar[0]["secure"] and jar[0]["httpOnly"]
+    assert "__Secure-ENID=abc" in google.cookies_seen[-1]
+
+
+def test_refused_cookies_do_not_fail_the_attempt(google):
+    broken = [{"name": "__Secure-ENID", "value": "abc", "domain": "localhost", "path": "/", "secure": False}]
+    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/us", None, broken, 10, "en"))
+    assert page.error is None and page.status == 200
+
+
+def test_consent_is_declined_once_and_remembered(google):
+    async def scenario(fetcher):
+        first, jar = await fetcher.fetch(google.url + "/de", None, [], 10, "de")
+        second, _ = await fetcher.fetch(google.url + "/de", None, jar, 10, "de")
+        return first, second
+
+    for page in run(scenario):
+        assert classify(page.status, page.url, page.body) == Outcome.OK
+    assert google.answers == ["set_eom=true"]
+
+
+def test_unanswerable_consent_page_is_reported_as_consent(google):
+    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/broken", None, [], 10, "de"))
+    assert classify(page.status, page.url, page.body) == Outcome.CONSENT
+    assert page.latency_ms < 5000  # the form itself counts as a settled page

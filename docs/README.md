@@ -35,7 +35,7 @@ Two more documents: [URLS.md](URLS.md) covers which addresses and ports do what,
 | `serp:raw:{id}` | string, HTML | worker, only on a parser error | api | 24 h |
 | `serp:cache:{sha1}` | string, JSON | api | api | 10 min |
 | `serp:workers:{worker_id}` | hash | worker, every 5 s | api | 15 s |
-| `jar:{session_id}` | string, JSON cookies | worker | worker | 1 h |
+| `jar:{session_id}` | string, JSON list of whole cookies | worker | worker | 1 h |
 
 ## Scaling
 

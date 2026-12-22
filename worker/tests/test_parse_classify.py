@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from serp_worker.classify import classify, classify_exception, failure_code, sorry_ip
 from serp_worker.models import Outcome
 from serp_worker.parse import is_empty_serp, parse_serp, resolve_link
@@ -45,6 +47,34 @@ def test_classify():
     assert classify(200, "https://consent.google.com/ml?continue=x", "") == Outcome.CONSENT
     assert classify(502, "https://www.google.com/search", "no peers") == Outcome.PROXY_ERROR
     assert classify(503, "https://www.google.com/search", "") == Outcome.GOOGLE_5XX
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "unusual traffic",
+        "g-recaptcha",
+        'id="captcha-form"',
+        "enable javascript",
+        "httpservice/retry/enablejs",
+        "/sorry/",
+    ],
+)
+def test_words_of_the_query_are_not_a_block(query):
+    url = f"https://www.google.com/search?q={query}"
+    head = f"<head><title>{query}</title><style>{'x' * 30000}</style></head>"  # real pages have a long head
+    results = '<div id="search"><div id="rso"><a href="https://a.example/"><h3>Result</h3></a></div></div>'
+    assert classify(200, url, f"<html>{head}<body>{results}</body></html>") == Outcome.OK
+    nothing = f'<div id="topstuff">Your search - {query} - did not match any documents.</div>'
+    assert classify(200, url, f"<html>{head}<body>{nothing}</body></html>") == Outcome.OK
+
+
+def test_blocks_are_recognised_without_the_address():
+    url = "https://www.google.com/search?q=x"
+    assert classify(200, url, '<form id="captcha-form"></form>') == Outcome.CAPTCHA
+    assert classify(200, url, "<p>Our systems have detected unusual traffic</p>") == Outcome.CAPTCHA
+    assert classify(200, url, '<form action="https://consent.google.com/save"></form>') == Outcome.CONSENT
+    assert classify(200, url, "<p>Please enable JavaScript</p>") == Outcome.JS_CHALLENGE
 
 
 def test_classify_exceptions_and_sorry_ip():

@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlencode
 
 import redis.asyncio as aioredis
+from redis.exceptions import RedisError
 
 from .classify import classify, classify_exception, failure_code, sorry_ip
 from .config import CONFIG, Config
@@ -27,6 +28,15 @@ log = logging.getLogger("worker")
 
 # fetch_mode / attempt mode of test jobs: no proxy between the worker and Google.
 DIRECT_MODE = "direct"
+
+# Reported to the Go service when the client's own deadline cut a page load short: that says
+# nothing about the session or the gateway, so neither may be blamed for it.
+UNUSED = "unused"
+
+REDIS_RETRY_SEC = 1.0
+
+# Laravel waits this long past the deadline (SearchService::AWAIT_GRACE_SEC).
+RESULT_GRACE_SEC = 2.0
 
 
 def empty_parsed() -> dict:
@@ -54,7 +64,10 @@ def search_url(cfg: Config, job: Job) -> str:
 class Worker:
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self.redis = aioredis.from_url(cfg.redis_url, decode_responses=True)
+        # socket_timeout must stay above the 2 s BLPOP; it frees a loop stuck on a dead connection.
+        self.redis = aioredis.from_url(
+            cfg.redis_url, decode_responses=True, socket_timeout=10, socket_connect_timeout=5
+        )
         self.proxy = ProxyClient(cfg.proxy_service_url, cfg.worker_id)
         self.jars = JarStore(self.redis, cfg.jar_key)
         self.browser = BrowserFetcher()
@@ -109,9 +122,8 @@ class Worker:
                 break
 
             cookies = await self.jars.get(lease.session_id)
-            page, jar = await self.browser.fetch(
-                url, lease.proxy_url, cookies, min(self.cfg.attempt_timeout, left), job.hl
-            )
+            page_timeout = min(self.cfg.attempt_timeout, job.seconds_left())
+            page, jar = await self.browser.fetch(url, lease.proxy_url, cookies, page_timeout, job.hl)
             mode = "browser"
             outcome = classify_exception(page.error) if page.error else classify(page.status, page.url, page.body)
 
@@ -125,8 +137,10 @@ class Worker:
 
             detail = str(page.error)[:200] if page.error else ("" if outcome == Outcome.OK else page.url)
             observed = sorry_ip(page.body) if outcome == Outcome.CAPTCHA else None
+            cut_short = outcome == Outcome.TIMEOUT and page_timeout < self.cfg.attempt_timeout
+            reported = UNUSED if cut_short else outcome.value
             await self.proxy.report_session(
-                lease.lease_id, outcome.value, page.latency_ms, page.status or None, mode, page.bytes, detail, observed
+                lease.lease_id, reported, page.latency_ms, page.status or None, mode, page.bytes, detail, observed
             )
             res.attempts.append(
                 Attempt(
@@ -192,7 +206,7 @@ class Worker:
         The proxy-service never hears about it, so its session stats stay clean.
         """
         log.info("job %s is a TEST job: fetching %s directly, without a proxy", job.id, url)
-        page, _ = await self.browser.fetch(url, None, {}, min(self.cfg.attempt_timeout, job.seconds_left()), job.hl)
+        page, _ = await self.browser.fetch(url, None, [], min(self.cfg.attempt_timeout, job.seconds_left()), job.hl)
         outcome = classify_exception(page.error) if page.error else classify(page.status, page.url, page.body)
 
         parsed = None
@@ -238,9 +252,37 @@ class Worker:
 
     # ------------------------------------------------------------------ loops
 
+    async def pause(self, seconds: float) -> None:
+        """Sleeps, but wakes up at once when the worker is told to stop."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.stop.wait(), timeout=seconds)
+
+    async def push_result(self, job: Job, res: Result) -> None:
+        """Hands the result to Laravel, retrying through a Redis restart while Laravel still waits."""
+        key = self.cfg.result_key.format(id=job.id)
+        payload = json.dumps(res.to_dict())
+        while True:
+            try:
+                async with self.redis.pipeline(transaction=True) as pipe:
+                    await pipe.lpush(key, payload).expire(key, self.cfg.result_ttl).execute()
+                log.info("job %s result pushed to %s", job.id, key)
+                return
+            except (RedisError, OSError) as e:
+                if job.seconds_left() + RESULT_GRACE_SEC <= 0:
+                    log.error("job %s result lost, Redis is unavailable: %s", job.id, e)
+                    return
+                log.warning("job %s result not pushed, retrying: %s", job.id, e)
+                await asyncio.sleep(REDIS_RETRY_SEC)
+
     async def consume(self, slot: int):
         while not self.stop.is_set():
-            item = await self.redis.blpop(self.cfg.jobs_key, timeout=2)
+            try:
+                item = await self.redis.blpop(self.cfg.jobs_key, timeout=2)
+            except (RedisError, OSError) as e:
+                # A Redis restart must not end the loop: the process would live on and take no jobs.
+                log.warning("slot %d: Redis is unavailable, retrying: %s", slot, e)
+                await self.pause(REDIS_RETRY_SEC)
+                continue
             if not item:
                 continue
             try:
@@ -260,30 +302,29 @@ class Worker:
                 self.done += 1
             else:
                 self.failed += 1
-            key = self.cfg.result_key.format(id=job.id)
-            await self.redis.lpush(key, json.dumps(res.to_dict()))
-            await self.redis.expire(key, self.cfg.result_ttl)
-            log.info("job %s result pushed to %s", job.id, key)
+            await self.push_result(job, res)
 
     async def heartbeat(self):
         key = self.cfg.heartbeat_key.format(id=self.cfg.worker_id)
         while not self.stop.is_set():
-            await self.redis.hset(
-                key,
-                mapping={
-                    "id": self.cfg.worker_id,
-                    "started_at": self.started_at,
-                    "concurrency": self.cfg.concurrency,
-                    "busy": self.busy,
-                    "jobs_done": self.done,
-                    "jobs_failed": self.failed,
-                    "browser": 1,
-                    "seen_at": datetime.now(UTC).isoformat(),
-                },
-            )
-            await self.redis.expire(key, 15)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(self.stop.wait(), timeout=5)
+            try:
+                await self.redis.hset(
+                    key,
+                    mapping={
+                        "id": self.cfg.worker_id,
+                        "started_at": self.started_at,
+                        "concurrency": self.cfg.concurrency,
+                        "busy": self.busy,
+                        "jobs_done": self.done,
+                        "jobs_failed": self.failed,
+                        "browser": 1,
+                        "seen_at": datetime.now(UTC).isoformat(),
+                    },
+                )
+                await self.redis.expire(key, 15)
+            except (RedisError, OSError) as e:
+                log.warning("heartbeat not sent: %s", e)
+            await self.pause(5)
 
     async def run(self):
         log.info(
@@ -298,7 +339,8 @@ class Worker:
         tasks.append(asyncio.create_task(self.heartbeat()))
         await self.stop.wait()
         await asyncio.gather(*tasks, return_exceptions=True)
-        await self.redis.delete(self.cfg.heartbeat_key.format(id=self.cfg.worker_id))
+        with contextlib.suppress(RedisError, OSError):
+            await self.redis.delete(self.cfg.heartbeat_key.format(id=self.cfg.worker_id))
         await self.browser.close()
         await self.proxy.close()
         await self.redis.aclose()

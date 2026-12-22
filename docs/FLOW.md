@@ -60,7 +60,9 @@ Errors: 400 `invalid_country` or `invalid_request`; 503 `endpoint_down` or
 `outcome` is required, and `latency_ms` should always be sent. Optional fields record HTTP
 status, short detail, mode, bytes, and a worker-observed IP. `keep_lease` is only for a client that must retry
 the same session after `js_challenge`; the current worker does not use it. The worker also
-never sends `geo_mismatch` or `unused`: Go accepts them, but nothing produces them yet.
+never sends `geo_mismatch`: Go accepts it, but nothing produces it yet. It sends `unused` when
+a page load timed out only because the client's own deadline made it shorter than
+`ATTEMPT_TIMEOUT`: that says nothing about the session or the gateway.
 
 Errors: 400 `invalid_outcome` or `invalid_request`; 404 `lease_not_found`.
 
@@ -124,12 +126,14 @@ page, so the IP of a session that was never blocked is unknown.
 Health combines worker reports with active probes through a rotating, non-session proxy:
 
 - Probe at startup and every minute.
-- Probe immediately after `proxy_error`, `proxy_auth`, or `timeout`, except within ten
-  seconds of a prior probe.
+- Probe after `proxy_error`, `proxy_auth`, or `timeout`: at once, or as soon as ten seconds
+  have passed since the prior probe.
 - Re-probe every 30 seconds while the endpoint is down.
 
 `healthy` requires at least 90% success; `degraded` is 50–90% success or p95 over five
-seconds; `down` is below 50% or three consecutive failures. Rates use the last 20 measurements and
+seconds; `down` is below 50% or three consecutive failures, and
+only when Go's own probe has failed too. Worker reports alone lead to `degraded` at most, so a
+few slow pages cannot stop every search. Rates use the last 20 measurements and
 need at least five. A 407 from the gateway (wrong credentials or no traffic left) counts as
 a failure with reason `auth_failed`. Three
 successes are required to leave `down`. While down, the circuit breaker returns 503 but

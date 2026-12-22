@@ -14,14 +14,29 @@ import time
 from dataclasses import dataclass
 from urllib.parse import unquote, urlparse
 
-from playwright.async_api import Browser, Playwright, Route, async_playwright
+from playwright.async_api import Browser, BrowserContext, Playwright, Response, Route, async_playwright
+from playwright.async_api import Page as BrowserPage
 
 log = logging.getLogger("worker.browser")
 
 BLOCKED_RESOURCES = {"image", "media", "font"}
 
-# Any of these means the page has settled: results, a captcha or the "no results" block.
-SETTLED_SELECTOR = "#search, #rso, #captcha-form, #topstuff"
+# Google's cookie consent form ("Before you continue"), shown mostly to European IPs.
+CONSENT_FORM = 'form[action*="consent.google"]'
+
+# "Reject all" is the form with set_eom=true. It is as good as "Accept all" for us: either
+# answer sets the SOCS cookie that stops the question. The fallback is the first button.
+CONSENT_BUTTONS = (
+    f'{CONSENT_FORM}:has(input[name="set_eom"][value="true"]) :is(button, input[type="submit"])',
+    f'{CONSENT_FORM} :is(button, input[type="submit"])',
+)
+
+# Any of these means the page has settled: results, a captcha, the "no results" block or
+# the consent form.
+SETTLED_SELECTOR = f"#search, #rso, #captcha-form, #topstuff, {CONSENT_FORM}"
+
+# Playwright reads a timeout of 0 as "no limit", so a spent budget still waits this long.
+MIN_WAIT_MS = 500
 
 
 @dataclass
@@ -49,6 +64,51 @@ async def block_heavy_resources(route: Route) -> None:
         await route.abort()
     else:
         await route.continue_()
+
+
+async def add_cookies(ctx: BrowserContext, cookies: list[dict]) -> None:
+    """Restores a session's cookies. They only help, so a refused jar must not fail the attempt."""
+    try:
+        await ctx.add_cookies(cookies)
+    except Exception as e:
+        log.warning("saved cookies refused, continuing without them: %s", e)
+
+
+async def wait_settled(page: BrowserPage, timeout_ms: float) -> None:
+    with contextlib.suppress(Exception):
+        await page.wait_for_selector(SETTLED_SELECTOR, timeout=timeout_ms)
+
+
+async def on_consent_page(page: BrowserPage) -> bool:
+    """True if Google asks for cookie consent instead of showing results.
+
+    When the question is only a layer over the results, the results are already in the DOM
+    and there is nothing to answer.
+    """
+    if await page.query_selector("#search, #rso, #topstuff"):
+        return False
+    return await page.query_selector(CONSENT_FORM) is not None
+
+
+async def answer_consent(page: BrowserPage, timeout_ms: float) -> Response | None:
+    """Declines optional cookies and follows Google back to the results.
+
+    If that does not work, the page stays as it is and is classified as consent.
+    """
+    for selector in CONSENT_BUTTONS:
+        button = await page.query_selector(selector)
+        if button is None:
+            continue
+        try:
+            async with page.expect_navigation(wait_until="domcontentloaded", timeout=timeout_ms) as navigation:
+                await button.click(timeout=timeout_ms)
+            log.info("consent page answered, now at %s", page.url)
+            return await navigation.value
+        except Exception as e:
+            log.warning("consent page could not be answered: %s", e)
+            return None
+    log.warning("consent page has no button we know: %s", page.url)
+    return None
 
 
 class BrowserFetcher:
@@ -82,9 +142,12 @@ class BrowserFetcher:
             log.info("chromium %s started", self._browser.version)
             return self._browser
 
-    async def fetch(self, url: str, proxy_url: str | None, cookies: dict, timeout: float, hl: str) -> tuple[Page, dict]:
+    async def fetch(
+        self, url: str, proxy_url: str | None, cookies: list[dict], timeout: float, hl: str
+    ) -> tuple[Page, list[dict]]:
         """Opens url through the proxy session, or directly when proxy_url is None (test jobs).
 
+        timeout (seconds) covers the whole attempt: page load, consent and waiting for results.
         Returns the page and the cookies it ended with.
         """
         start = time.monotonic()
@@ -92,24 +155,27 @@ class BrowserFetcher:
         def elapsed_ms() -> int:
             return int((time.monotonic() - start) * 1000)
 
+        def left_ms() -> float:
+            return max(MIN_WAIT_MS, timeout * 1000 - elapsed_ms())
+
         browser = await self._running_browser()
         ctx = await browser.new_context(proxy=proxy_settings(proxy_url) if proxy_url else None, locale=hl)
         try:
             await ctx.route("**/*", block_heavy_resources)
             if cookies:
-                domain = "." + (urlparse(url).hostname or "www.google.com").removeprefix("www.")
-                jar = [{"name": k, "value": v, "domain": domain, "path": "/"} for k, v in cookies.items()]
-                await ctx.add_cookies(jar)
+                await add_cookies(ctx, cookies)
             page = await ctx.new_page()
             resp = await page.goto(url, wait_until="domcontentloaded", timeout=timeout * 1000)
-            with contextlib.suppress(Exception):
-                await page.wait_for_selector(SETTLED_SELECTOR, timeout=max(1000, timeout * 500))
+            await wait_settled(page, min(left_ms(), timeout * 500))
+            if await on_consent_page(page):
+                resp = await answer_consent(page, left_ms()) or resp
+                await wait_settled(page, min(left_ms(), timeout * 500))
             body = await page.content()
-            jar = {c["name"]: c["value"] for c in await ctx.cookies()}
+            jar = [dict(c) for c in await ctx.cookies()]
             status = resp.status if resp else 0
             return Page(status, page.url, body, elapsed_ms(), len(body.encode())), jar
         except Exception as e:
-            return Page(0, url, "", elapsed_ms(), 0, e), {}
+            return Page(0, url, "", elapsed_ms(), 0, e), []
         finally:
             with contextlib.suppress(Exception):
                 await ctx.close()

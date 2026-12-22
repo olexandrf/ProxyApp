@@ -22,8 +22,9 @@ leased ── geo_mismatch / repeated captcha / too many strikes /
 idle   ── maximum age / maximum uses ───────────────────────────> retired
 ```
 
-`ok` and `empty` reset strikes. The current worker never sends `keep_lease`, `geo_mismatch`,
-or `unused`, so those paths are supported by Go but not used yet. `proxy_auth`, `consent`, `google_5xx`,
+`ok` and `empty` reset strikes. The current worker never sends `keep_lease` or `geo_mismatch`,
+so those paths are supported by Go but not used yet. It sends `unused` when the client's
+deadline cut a page load short. `proxy_auth`, `consent`, `google_5xx`,
 `parse_failed`, `unused`, and a regular `js_challenge` release the session without a
 penalty. When the gateway is already known to be unavailable, `proxy_error` and
 `timeout` do not penalize the session either: the failure is considered endpoint-wide,
