@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Redis;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
-class PlaygroundTestModeTest extends TestCase
+class PlaygroundTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -37,42 +37,33 @@ class PlaygroundTestModeTest extends TestCase
             public function await(string $id, int $timeoutSec): ?array
             {
                 return [
-                    'id' => $id, 'status' => 'success', 'fetch_mode' => 'direct', 'attempts' => [],
+                    'id' => $id, 'status' => 'success', 'fetch_mode' => 'browser', 'attempts' => [],
                     'parsed' => ['organic_results' => [['position' => 1, 'title' => 'T']]],
                 ];
             }
         });
     }
 
-    public function test_is_refused_when_test_mode_is_off(): void
+    public function test_search_is_queued_for_the_worker(): void
     {
-        config(['serp.test_mode' => false]);
+        Redis::shouldReceive('get')->once()->andReturn(null);
+        Redis::shouldReceive('setex')->once()->andReturn(true);
 
-        $this->postJson('/api/dashboard/playground', ['q' => 'coffee', 'test' => true])
-            ->assertStatus(422)
-            ->assertJsonPath('error.code', 'validation_failed');
-        $this->assertCount(0, $this->dispatchedJobs);
-    }
-
-    public function test_marks_the_job_and_bypasses_the_cache(): void
-    {
-        config(['serp.test_mode' => true]);
-        Redis::shouldReceive('get')->never();
-        Redis::shouldReceive('setex')->never();
-
-        $this->postJson('/api/dashboard/playground', ['q' => 'coffee', 'test' => true])
+        $this->postJson('/api/dashboard/playground', ['q' => 'coffee'])
             ->assertOk()
             ->assertJsonPath('http_status', 200)
-            ->assertJsonPath('response.search_metadata.fetch_mode', 'direct');
-        $this->assertTrue($this->dispatchedJobs[0]['test']);
+            ->assertJsonPath('response.search_metadata.fetch_mode', 'browser');
+        $this->assertCount(1, $this->dispatchedJobs);
+        $this->assertSame('coffee', $this->dispatchedJobs[0]['q']);
     }
 
-    public function test_regular_playground_jobs_carry_no_test_flag(): void
+    /** The no-proxy test mode is gone: an old client that still sends `test` gets a normal search. */
+    public function test_a_test_parameter_never_reaches_the_worker(): void
     {
         Redis::shouldReceive('get')->andReturn(null);
         Redis::shouldReceive('setex')->andReturn(true);
 
-        $this->postJson('/api/dashboard/playground', ['q' => 'coffee'])->assertOk();
+        $this->postJson('/api/dashboard/playground', ['q' => 'coffee', 'test' => true])->assertOk();
         $this->assertArrayNotHasKey('test', $this->dispatchedJobs[0]);
     }
 }

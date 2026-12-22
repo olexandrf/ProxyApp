@@ -86,7 +86,6 @@ services:
       QUEUE_CONNECTION: sync
       PROXY_SERVICE_URL: http://proxy:8090
       SEARCH_DEFAULT_TIMEOUT: 30
-      SEARCH_TEST_MODE: ${SEARCH_TEST_MODE:-false}
       DEMO_API_KEY: ${DEMO_API_KEY:-sk_test_demo_key_change_me_000000000000}
     ports: ["${API_HOST_PORT:-8000}:8000"]
     depends_on:

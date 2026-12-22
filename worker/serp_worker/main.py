@@ -26,9 +26,6 @@ from .proxy_client import ProxyClient, ProxyUnavailable
 
 log = logging.getLogger("worker")
 
-# fetch_mode / attempt mode of test jobs: no proxy between the worker and Google.
-DIRECT_MODE = "direct"
-
 # Reported to the Go service when the client's own deadline cut a page load short: that says
 # nothing about the session or the gateway, so neither may be blamed for it.
 UNUSED = "unused"
@@ -97,9 +94,6 @@ class Worker:
             return res
 
         url = search_url(self.cfg, job)
-        if job.test:
-            return await self.handle_test(job, url, res, t0)
-
         log.info("job %s fetching %s", job.id, url)
         exclude: list[str] = []
         last_error = "upstream_blocked"
@@ -195,56 +189,6 @@ class Worker:
             res.status,
             res.error_code,
             len(res.attempts),
-            len((res.parsed or {}).get("organic_results", [])),
-            res.total_time_ms,
-        )
-        return res
-
-    async def handle_test(self, job: Job, url: str, res: Result, t0: float) -> Result:
-        """Test job: one attempt straight from this machine, no proxy lease and no report.
-
-        The proxy-service never hears about it, so its session stats stay clean.
-        """
-        log.info("job %s is a TEST job: fetching %s directly, without a proxy", job.id, url)
-        page, _ = await self.browser.fetch(url, None, [], min(self.cfg.attempt_timeout, job.seconds_left()), job.hl)
-        outcome = classify_exception(page.error) if page.error else classify(page.status, page.url, page.body)
-
-        parsed = None
-        if outcome == Outcome.OK:
-            parsed = parse_serp(page.body)
-            if not parsed["organic_results"]:
-                outcome = Outcome.EMPTY if is_empty_serp(page.body) else Outcome.PARSE_FAILED
-
-        detail = str(page.error)[:200] if page.error else ("" if outcome == Outcome.OK else page.url)
-        res.attempts.append(
-            Attempt(
-                n=1,
-                session_id=None,
-                exit_ip=sorry_ip(page.body) if outcome == Outcome.CAPTCHA else None,
-                mode=DIRECT_MODE,
-                outcome=outcome.value,
-                http_status=page.status or None,
-                latency_ms=page.latency_ms,
-                bytes=page.bytes,
-                detail=detail,
-            )
-        )
-        res.fetch_mode = DIRECT_MODE
-        if outcome in (Outcome.OK, Outcome.EMPTY):
-            res.status = "success" if outcome == Outcome.OK else "empty"
-            res.parsed = parsed or empty_parsed()
-        else:
-            if outcome == Outcome.PARSE_FAILED:
-                await self.redis.set(self.cfg.raw_key.format(id=job.id), page.body, ex=self.cfg.raw_ttl)
-                res.has_raw_html = True
-            res.error_code = "parse_error" if outcome == Outcome.PARSE_FAILED else failure_code([outcome.value])
-
-        res.total_time_ms = int((time.monotonic() - t0) * 1000)
-        log.info(
-            "job %s TEST finished: %s -> status=%s results=%d in %d ms",
-            job.id,
-            outcome.value,
-            res.status,
             len((res.parsed or {}).get("organic_results", [])),
             res.total_time_ms,
         )

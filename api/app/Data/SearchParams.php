@@ -16,13 +16,11 @@ final readonly class SearchParams
         public int $page,
         public int $timeoutSec,
         public bool $skipCache = false,
-        public bool $testMode = false,
     ) {}
 
-    /** Test searches bypass the proxy, so their results never go into the shared cache. */
     public function usesCache(): bool
     {
-        return ! $this->skipCache && ! $this->testMode;
+        return ! $this->skipCache;
     }
 
     public function cacheKey(): string

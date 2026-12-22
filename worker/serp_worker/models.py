@@ -29,8 +29,6 @@ class Job:
     page: int = 1
     deadline_at: datetime | None = None
     enqueued_at: datetime | None = None
-    # Test job from the dashboard playground: fetch directly, without a proxy session.
-    test: bool = False
 
     @classmethod
     def from_dict(cls, d: dict) -> "Job":
@@ -47,7 +45,6 @@ class Job:
             page=int(d.get("page") or 1),
             deadline_at=ts(d.get("deadline_at")),
             enqueued_at=ts(d.get("enqueued_at")),
-            test=bool(d.get("test", False)),
         )
 
     def seconds_left(self) -> float:

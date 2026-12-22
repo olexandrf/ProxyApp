@@ -23,18 +23,13 @@ Laravel 13, PHP 8.5, Postgres 16, Redis (predis), Sanctum (dashboard tokens).
 ```
 **Errors:** `{"error":{"code","message","request_id"}}` — 401 `unauthenticated|invalid_api_key`, 403 `api_key_revoked`, 404 `not_found` (`/api/searches/{id}`), 422 `validation_failed` (also has `fields`), 429 `rate_limited`, 502 `upstream_blocked|parse_error|internal_error`, 503 `proxy_unavailable`, 504 `timeout`.
 
-**Redis job (`serp:jobs`):** `{"id","q","gl","hl","page","deadline_at","enqueued_at","test"?}`. The `test` field is present only on test requests. The result is described in [worker](../worker/README.md).
+**Redis job (`serp:jobs`):** `{"id","q","gl","hl","page","deadline_at","enqueued_at"}`. The result is described in [worker](../worker/README.md).
 
 ## Dashboard endpoints (`/api/dashboard/*`, Sanctum Bearer)
 Login, keys, the request feed, metrics, workers, playground, and three `proxy/*` addresses that Laravel forwards to Go. The full list with descriptions is in [URLS.md](../URLS.md).
 
-## Test mode
-The playground has a "test mode (no proxy)" checkbox. With it the request is sent with `test: true`, and the worker opens Google directly from its own machine, without leasing a ProxyScrape session. One attempt, no cache, and the feed shows `fetch_mode: direct`. The Go service never hears about these requests.
-
-It is enabled by `SEARCH_TEST_MODE=true` on the `api` service. In dev (`docker-compose.override.yml`) it is on; in the base `docker-compose.yml` it is off, and a request with `test` then gets 422. The public `/api/search` endpoint does not accept a `test` parameter.
-
 ## Code
-- `SearchParamsRequest` / `PlaygroundSearchRequest` validate the parameters and build `SearchParams`.
+- `SearchParamsRequest` validates the parameters and builds `SearchParams`.
 - `SearchService` runs the request end to end and returns a `SearchOutcome` (request, HTTP status, body); `SearchPresenter` builds the body.
 - Dashboard controllers are split by area: `AuthController`, `ApiKeyController`, `SearchHistoryController`, `StatsController`, `ProxyController`, `PlaygroundController`.
 - Code style is Laravel Pint (`pint.json`, `declare(strict_types=1)` everywhere): `composer lint` checks, `composer format` fixes.

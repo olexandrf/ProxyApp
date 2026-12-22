@@ -3,6 +3,7 @@
 import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.async_api import Error as PlaywrightError
@@ -21,6 +22,8 @@ DEAD_CONSENT = '<form action="/consent.google.com/save"><p>no button</p></form>'
 
 
 class FakeGoogle(BaseHTTPRequestHandler):
+    """Both the site and the proxy in front of it: a proxied request carries the whole URL."""
+
     def log_message(self, *args):
         pass
 
@@ -33,10 +36,12 @@ class FakeGoogle(BaseHTTPRequestHandler):
         self.wfile.write(body.encode())
 
     def do_GET(self):
+        self.server.proxied.append(self.path.startswith("http://"))
+        path = urlsplit(self.path).path
         self.server.cookies_seen.append(self.headers.get("Cookie") or "")
-        if self.path.startswith("/de") and "SOCS=" not in self.server.cookies_seen[-1]:
+        if path.startswith("/de") and "SOCS=" not in self.server.cookies_seen[-1]:
             self.reply(CONSENT)
-        elif self.path.startswith("/broken"):
+        elif path.startswith("/broken"):
             self.reply(DEAD_CONSENT)
         else:
             self.reply(RESULTS, Set_Cookie="__Secure-ENID=abc; Path=/; Secure; HttpOnly; SameSite=Lax")
@@ -50,10 +55,11 @@ class FakeGoogle(BaseHTTPRequestHandler):
 @pytest.fixture
 def google():
     server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGoogle)
-    server.cookies_seen, server.answers = [], []
+    server.cookies_seen, server.answers, server.proxied = [], [], []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # Chromium treats localhost as a secure origin, so Secure cookies work without TLS.
     server.url = f"http://localhost:{server.server_port}"
+    server.proxy_url = f"http://user:pass@127.0.0.1:{server.server_port}"
     yield server
     server.shutdown()
     server.server_close()
@@ -76,26 +82,27 @@ def run(scenario):
 
 def test_secure_cookies_survive_reuse_of_the_session(google):
     async def scenario(fetcher):
-        first, jar = await fetcher.fetch(google.url + "/us", None, [], 10, "en")
-        second, _ = await fetcher.fetch(google.url + "/us", None, jar, 10, "en")
+        first, jar = await fetcher.fetch(google.url + "/us", google.proxy_url, [], 10, "en")
+        second, _ = await fetcher.fetch(google.url + "/us", google.proxy_url, jar, 10, "en")
         return first, jar, second
 
     first, jar, second = run(scenario)
     assert first.error is None and second.error is None
     assert jar[0]["name"] == "__Secure-ENID" and jar[0]["secure"] and jar[0]["httpOnly"]
     assert "__Secure-ENID=abc" in google.cookies_seen[-1]
+    assert google.proxied and all(google.proxied)
 
 
 def test_refused_cookies_do_not_fail_the_attempt(google):
     broken = [{"name": "__Secure-ENID", "value": "abc", "domain": "localhost", "path": "/", "secure": False}]
-    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/us", None, broken, 10, "en"))
+    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/us", google.proxy_url, broken, 10, "en"))
     assert page.error is None and page.status == 200
 
 
 def test_consent_is_declined_once_and_remembered(google):
     async def scenario(fetcher):
-        first, jar = await fetcher.fetch(google.url + "/de", None, [], 10, "de")
-        second, _ = await fetcher.fetch(google.url + "/de", None, jar, 10, "de")
+        first, jar = await fetcher.fetch(google.url + "/de", google.proxy_url, [], 10, "de")
+        second, _ = await fetcher.fetch(google.url + "/de", google.proxy_url, jar, 10, "de")
         return first, second
 
     for page in run(scenario):
@@ -104,6 +111,6 @@ def test_consent_is_declined_once_and_remembered(google):
 
 
 def test_unanswerable_consent_page_is_reported_as_consent(google):
-    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/broken", None, [], 10, "de"))
+    page, _ = run(lambda fetcher: fetcher.fetch(google.url + "/broken", google.proxy_url, [], 10, "de"))
     assert classify(page.status, page.url, page.body) == Outcome.CONSENT
     assert page.latency_ms < 5000  # the form itself counts as a settled page
