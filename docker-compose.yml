@@ -38,7 +38,8 @@ services:
     build: ./proxy
     command: [ "proxy-service" ]
     environment: *proxy-env
-    ports: [ "${PROXY_HOST_PORT:-18090}:8090" ]
+    # Loopback only: the service has no login, and a lease contains the proxy password.
+    ports: [ "127.0.0.1:${PROXY_HOST_PORT:-18090}:8090" ]
     healthcheck:
       test: [ "CMD", "wget", "-qO-", "http://localhost:8090/healthz" ]
       interval: 3s
