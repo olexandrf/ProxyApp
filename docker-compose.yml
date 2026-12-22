@@ -15,6 +15,7 @@ x-proxy-env: &proxy-env
 services:
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     environment:
       POSTGRES_DB: serp
       POSTGRES_USER: serp
@@ -29,6 +30,7 @@ services:
 
   redis:
     image: redis:7-alpine
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -36,9 +38,11 @@ services:
 
   proxy:
     build: ./proxy
+    restart: unless-stopped
     command: [ "proxy-service" ]
     environment: *proxy-env
-    ports: [ "${PROXY_HOST_PORT:-18090}:8090" ]
+    # Loopback only: the service has no login, and a lease contains the proxy password.
+    ports: [ "127.0.0.1:${PROXY_HOST_PORT:-18090}:8090" ]
     healthcheck:
       test: [ "CMD", "wget", "-qO-", "http://localhost:8090/healthz" ]
       interval: 3s
@@ -47,6 +51,7 @@ services:
   worker:
     build:
       context: ./worker
+    restart: unless-stopped
     environment:
       REDIS_URL: redis://redis:6379/0
       PROXY_SERVICE_URL: http://proxy:8090
@@ -59,6 +64,7 @@ services:
 
   api:
     build: ./api
+    restart: unless-stopped
     environment:
       APP_NAME: serp-api
       APP_ENV: production
@@ -94,6 +100,7 @@ services:
 
   dashboard:
     build: ./dashboard
+    restart: unless-stopped
     environment:
       LARAVEL_URL: http://api:8000
     ports: ["${WEB_HOST_PORT:-3000}:3000"]

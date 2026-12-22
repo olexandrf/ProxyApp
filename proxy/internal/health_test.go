@@ -11,9 +11,10 @@ var t0 = time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 func TestBreakerDownTrialAndRecovery(t *testing.T) {
 	c := NewChecker(DefaultHealthConfig(20))
 	now := t0
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 2; i++ {
 		c.ObservePassive(false, ReasonConnectFailed, 0, now)
 	}
+	c.RecordProbe(HealthSample{TS: now, Error: ReasonConnectFailed})
 	if c.Snapshot().Status != StatusDown {
 		t.Fatalf("want down after 3 failures, got %s", c.Snapshot().Status)
 	}
@@ -36,6 +37,33 @@ func TestBreakerDownTrialAndRecovery(t *testing.T) {
 	c.ObservePassive(true, "", 400*time.Millisecond, now)
 	if c.Snapshot().Status == StatusDown {
 		t.Fatal("still down after 3 successes")
+	}
+}
+
+func TestWorkerReportsAloneDoNotStopLeases(t *testing.T) {
+	c := NewChecker(DefaultHealthConfig(20))
+	c.RecordProbe(HealthSample{TS: t0, OK: true, LatencyMS: 300})
+	for i := 0; i < 20; i++ {
+		c.ObservePassive(false, ReasonTimeout, 0, t0)
+	}
+	if s := c.Snapshot().Status; s != StatusDegraded {
+		t.Fatalf("want degraded until a probe confirms, got %s", s)
+	}
+	if ok, _, _ := c.AllowLease(t0); !ok {
+		t.Fatal("leases must go on until a probe confirms the failure")
+	}
+
+	c.RecordProbe(HealthSample{TS: t0, OK: true, LatencyMS: 300})
+	if ok, _, _ := c.AllowLease(t0); !ok {
+		t.Fatal("a good probe clears the gateway")
+	}
+
+	for i := 0; i < 3; i++ {
+		c.ObservePassive(false, ReasonTimeout, 0, t0)
+	}
+	c.RecordProbe(HealthSample{TS: t0, Error: ReasonTimeout})
+	if s := c.Snapshot().Status; s != StatusDown {
+		t.Fatalf("want down once a probe confirms, got %s", s)
 	}
 }
 

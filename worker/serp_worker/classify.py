@@ -4,32 +4,56 @@ The worker reports facts; the Go service decides penalties.
 """
 
 import re
+from urllib.parse import urlsplit
+
+from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
 from .models import Outcome
 
 _SORRY_IP = re.compile(r"IP address:\s*([0-9a-fA-F:.]+)")
 
 
+# The frame of a results page. It is there even when nothing was found.
+_SERP = "#rso, #search, #topstuff"
+_RESULTS = "#rso a h3, #search a h3"
+_CAPTCHA = "#captcha-form, .g-recaptcha"
+_CONSENT = 'form[action*="consent.google"]'
+_ENABLE_JS = '[content*="/httpservice/retry/enablejs"], [href*="/httpservice/retry/enablejs"]'
+
+
 def classify(status: int, final_url: str, body: str) -> Outcome:
-    url = final_url or ""
-    low = body[:20000].lower() if body else ""
-    if (
-        "/sorry/" in url
-        or status == 429
-        or "unusual traffic" in low
-        or 'id="captcha-form"' in low
-        or "id='captcha-form'" in low
-        or "g-recaptcha" in low
-    ):
+    """Names what Google answered.
+
+    A results page repeats the user's query in its title and text, so words such as
+    "unusual traffic" prove nothing there. Results win over everything but the address and
+    the status; blocks are recognised by elements, which a query cannot create, and by
+    words only when the page is not a results page at all.
+    """
+    # Only the host and path: the query string holds what the user typed.
+    address = urlsplit(final_url or "")
+    if address.path.startswith("/sorry/") or status == 429:
         return Outcome.CAPTCHA
-    if "consent.google." in url or "consent.google.com/save" in low:
+    if (address.hostname or "").startswith("consent.google."):
         return Outcome.CONSENT
-    if (
-        "/httpservice/retry/enablejs" in url
-        or "httpservice/retry/enablejs" in low
-        or ("enable javascript" in low and "<h3" not in low)
-    ):
+    if address.path.startswith("/httpservice/retry/enablejs"):
         return Outcome.JS_CHALLENGE
+
+    tree = HTMLParser(body or "")
+    if status == 200 and tree.css_first(_RESULTS):
+        return Outcome.OK
+    if tree.css_first(_CAPTCHA):
+        return Outcome.CAPTCHA
+    if tree.css_first(_ENABLE_JS):
+        return Outcome.JS_CHALLENGE
+    if not tree.css_first(_SERP):
+        if tree.css_first(_CONSENT):
+            return Outcome.CONSENT
+        low = (body or "")[:20000].lower()
+        if "unusual traffic" in low:
+            return Outcome.CAPTCHA
+        if "enable javascript" in low:
+            return Outcome.JS_CHALLENGE
+
     if status == 502:
         return Outcome.PROXY_ERROR  # gateway could not reach the target
     if status == 407:

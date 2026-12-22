@@ -3,6 +3,8 @@
 // It learns from worker reports (passive samples, free) and from active checks through
 // the gateway (billed): on a schedule, right after a report that blames the gateway
 // (connection, auth or timeout failure), and more often while down (see Service).
+// Worker reports alone never mark the gateway down: a few slow pages look the same from
+// there, and down stops every search. A failed check of our own has to confirm it.
 // While the gateway is down it acts as a circuit breaker for leases, letting one
 // trial lease through every TrialInterval so real traffic can prove recovery.
 
@@ -51,7 +53,7 @@ type HealthSample struct {
 type HealthConfig struct {
 	Window        int           // samples used for success rate and p95
 	MinSamples    int           // below this, only consecutive failures decide
-	DownAfter     int           // consecutive failures that switch to down
+	DownAfter     int           // consecutive failures, a failed probe among them, that switch to down
 	UpAfter       int           // consecutive successes needed to leave down
 	TrialInterval time.Duration // one trial lease per interval while down
 	SlowP95       time.Duration // p95 above this means degraded
@@ -80,6 +82,7 @@ type Checker struct {
 	lastFail    string
 	consecFail  int
 	consecOK    int
+	probeFailed bool // our own check failed and nothing has worked since
 	lastProbe   time.Time
 	lastCheck   time.Time
 	lastError   string
@@ -138,6 +141,7 @@ func (c *Checker) RecordProbe(s HealthSample) {
 	defer c.mu.Unlock()
 	s.Source = SourceActive
 	c.lastProbe = s.TS
+	c.probeFailed = !s.OK
 	c.addLocked(s)
 }
 
@@ -146,6 +150,7 @@ func (c *Checker) addLocked(s HealthSample) {
 	if s.OK {
 		c.consecOK++
 		c.consecFail = 0
+		c.probeFailed = false
 	} else {
 		c.consecFail++
 		c.consecOK = 0
@@ -171,12 +176,17 @@ func (c *Checker) updateLocked(now time.Time) {
 		}
 	}()
 
-	if c.consecFail >= c.cfg.DownAfter {
+	failing := c.consecFail >= c.cfg.DownAfter
+	if failing && c.probeFailed {
 		c.status, c.reason = StatusDown, c.lastFail
 		return
 	}
 	if c.status == StatusDown && c.consecOK < c.cfg.UpAfter {
 		return // hysteresis: stay down until enough successes in a row
+	}
+	if failing { // only workers say so; the probe they asked for will decide
+		c.status, c.reason = StatusDegraded, c.lastFail
+		return
 	}
 	if len(c.samples) < c.cfg.MinSamples {
 		if c.consecOK > 0 {
@@ -186,7 +196,7 @@ func (c *Checker) updateLocked(now time.Time) {
 	}
 	rate, _, p95 := c.ratesLocked()
 	switch {
-	case rate < 0.5:
+	case rate < 0.5 && c.probeFailed:
 		c.status, c.reason = StatusDown, c.lastFail
 	case rate < 0.9:
 		c.status, c.reason = StatusDegraded, c.lastFail
