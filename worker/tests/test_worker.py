@@ -194,6 +194,32 @@ def test_full_timeout_is_blamed_on_the_session(worker):
     assert set(worker.proxy.reports) == {"timeout"}
 
 
+class BlockedBrowser(HangingBrowser):
+    """Google answers every page load with a captcha."""
+
+    async def fetch(self, url, proxy_url, cookies, timeout, hl):
+        return Page(200, "https://www.google.com/sorry/index?q=x", "", 10, 0), []
+
+
+def test_blocked_search_uses_every_attempt_on_a_new_session(worker):
+    worker.browser = BlockedBrowser()
+    result = asyncio.run(worker.handle(job(120)))
+    assert len({a.session_id for a in result.attempts}) == CONFIG.max_attempts == 20
+    assert result.error_code == "upstream_blocked"
+
+
+def test_blocked_search_that_runs_out_of_time_still_says_blocked(worker):
+    class SlowlyBlocked(BlockedBrowser):
+        async def fetch(self, *args):
+            await asyncio.sleep(0.2)
+            return await super().fetch(*args)
+
+    worker.browser = SlowlyBlocked()
+    result = asyncio.run(worker.handle(job(CONFIG.min_attempt_time + 0.5)))
+    assert 1 <= len(result.attempts) < CONFIG.max_attempts
+    assert result.error_code == "upstream_blocked"
+
+
 def test_cookie_jar(worker):
     cookies = [{"name": "NID", "value": "1", "domain": ".google.com", "path": "/", "secure": True}]
 

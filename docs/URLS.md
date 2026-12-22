@@ -19,7 +19,7 @@ Laravel, `http://localhost:8000`. The key is sent in `X-API-Key` or `Authorizati
 
 | Method | Path | What it does |
 |---|---|---|
-| GET | `/api/search?q=&country=&hl=&page=&timeout=&no_cache=` | Search. Waits for the result and returns 200. Defaults: `country=us`, `hl=en`, `page=1`, `timeout=30`. Errors: 401, 403, 422, 429, 502, 503 with `Retry-After`, 504 |
+| GET | `/api/search?q=&country=&hl=&page=&timeout=&no_cache=` | Search. Waits for the result and returns 200. Defaults: `country=us`, `hl=en`, `page=1`, `timeout=120`. Errors: 401, 403, 422, 429, 502, 503 with `Retry-After`, 504 |
 | GET | `/api/searches/{id}` | A past search of the user who owns the key. 200 with the SERP, 202 while the request is in progress, 404 or the original error |
 | GET | `/up` | Whether Laravel is alive. Used by the compose healthcheck |
 

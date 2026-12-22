@@ -55,7 +55,7 @@ The goal is more successfully parsed SERPs per second at the same success rate a
 | If every attempt failed on the proxy side, the client gets 503 `proxy_unavailable` with `Retry-After`, not 502 | done |
 | Redis Streams with a consumer group: acknowledgement, redelivery, priority queues | not done. A job taken by a crashed worker is lost, and the client gets 504 |
 
-The worker limit is the number of free sessions. The pool ceiling `POOL_MAX_PER_COUNTRY` should be about 1.5 × workers × `WORKER_CONCURRENCY`: the default of 50 covers about 8 workers with 4 tasks each if all traffic goes to one country. `docker-compose.yml` does not pass this variable to the `proxy` service, so add it to `x-proxy-env` to change it.
+The worker limit is the number of free sessions. The pool ceiling `POOL_MAX_PER_COUNTRY` should be about 1.5 × workers × `WORKER_CONCURRENCY`: the default of 50 covers about 8 workers with 4 tasks each if all traffic goes to one country. Blocks need more: a search that fails on captchas can put 20 sessions (`MAX_ATTEMPTS`) on a 15-minute cooldown, and cooling sessions count toward the ceiling. `docker-compose.yml` therefore sets it to 400, about 20 such searches per country in 15 minutes. Beyond that, searches wait for a session and may end in 503 `proxy_unavailable`.
 
 ### 5. Go proxy-service
 

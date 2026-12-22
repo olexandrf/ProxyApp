@@ -17,7 +17,7 @@ class SearchController extends Controller
 {
     public function __construct(private readonly SearchService $searchService) {}
 
-    /** GET /api/search?q=...&country=us&hl=en&page=1&no_cache=0&timeout=30 */
+    /** GET /api/search?q=...&country=us&hl=en&page=1&no_cache=0&timeout=120 */
     public function search(SearchParamsRequest $request): JsonResponse
     {
         $outcome = $this->searchService->run(

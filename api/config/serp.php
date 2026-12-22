@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 return [
     'countries' => array_filter(explode(',', env('SERP_COUNTRIES', 'us,gb,de,fr'))),
-    'default_timeout' => (int) env('SEARCH_DEFAULT_TIMEOUT', 30), // seconds a client waits
-    'max_timeout' => (int) env('SEARCH_MAX_TIMEOUT', 60),
+    'default_timeout' => (int) env('SEARCH_DEFAULT_TIMEOUT', 120), // seconds a client waits
+    'max_timeout' => (int) env('SEARCH_MAX_TIMEOUT', 180), // keep REDIS_READ_TIMEOUT above it
     'cache_ttl' => (int) env('SEARCH_CACHE_TTL', 600),
     'rate_limit_per_minute' => (int) env('API_KEY_RATE_LIMIT', 60),
     'retry_after' => (int) env('SEARCH_RETRY_AFTER', 10), // Retry-After on 503

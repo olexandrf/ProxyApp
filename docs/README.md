@@ -22,7 +22,7 @@ Two more documents: [URLS.md](URLS.md) covers which addresses and ports do what,
 
 1. The client calls `GET /api/search`. Laravel checks the key, the rate limit, and the parameters, then looks in the cache.
 2. On a cache miss, Laravel writes the request to Postgres, enqueues a job in `serp:jobs`, and waits for the result in `serp:result:{id}` until the client's timeout plus 2 seconds.
-3. A worker takes the job and makes up to three attempts. For each one it leases a proxy session from Go that this job has not used yet, opens Google through it in Chromium, classifies the outcome, and reports that outcome to Go. A page the parser cannot read, or rejected proxy credentials, ends the job without a retry.
+3. A worker takes the job and makes up to 20 attempts within the client's timeout. For each one it leases a proxy session from Go that this job has not used yet, opens Google through it in Chromium, classifies the outcome, and reports that outcome to Go. A page the parser cannot read, or rejected proxy credentials, ends the job without a retry.
 4. From the outcome, Go decides what to do with the session: return it to the pool, put it on cooldown, or retire it.
 5. The worker puts the result, including every attempt, into Redis. Laravel stores it, caches a successful SERP, and responds to the client.
 
@@ -49,7 +49,7 @@ The API is stateless, workers are added with `docker compose up --scale worker=N
 
 ## Resilience
 
-- The worker makes up to three attempts within the deadline, each with a different session. A blocked session goes on cooldown, and its IP, when Google's block page shows it, is added to the burned list.
+- The worker makes up to 20 attempts within the deadline, each with a different session. A blocked session goes on cooldown, and its IP, when Google's block page shows it, is added to the burned list.
 - When the provider gateway is down, Go answers a lease with 503 immediately and lets one trial lease through every 10 seconds. Workers do not spend attempts for nothing.
 - Errors are predictable: 502 `upstream_blocked`, `parse_error`, or `internal_error`, 503 `proxy_unavailable`, 504 `timeout`. One format: `{"error": {"code", "message", "request_id"}}`.
 - Successful SERPs are cached for 10 minutes, so repeat requests do not hit Google.

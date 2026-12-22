@@ -12,7 +12,7 @@ class Config:
     google_base_url: str = os.getenv("GOOGLE_BASE_URL", "https://www.google.com").rstrip("/")
     worker_id: str = os.getenv("WORKER_ID") or socket.gethostname()
     concurrency: int = int(os.getenv("WORKER_CONCURRENCY", "4"))
-    max_attempts: int = int(os.getenv("MAX_ATTEMPTS", "3"))
+    max_attempts: int = int(os.getenv("MAX_ATTEMPTS", "20"))
     attempt_timeout: float = float(os.getenv("ATTEMPT_TIMEOUT", "20"))  # one page load in Chromium
     min_attempt_time: float = float(os.getenv("MIN_ATTEMPT_TIME", "3"))
     result_ttl: int = int(os.getenv("RESULT_TTL", "120"))

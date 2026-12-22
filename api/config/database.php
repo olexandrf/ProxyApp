@@ -161,7 +161,7 @@ return [
             'password' => env('REDIS_PASSWORD'),
             'port' => env('REDIS_PORT', '6379'),
             'database' => env('REDIS_DB', '0'),
-            'read_write_timeout' => env('REDIS_READ_TIMEOUT', 120), // BLPOP waits up to the search timeout
+            'read_write_timeout' => env('REDIS_READ_TIMEOUT', 200), // BLPOP waits up to SEARCH_MAX_TIMEOUT + 2 s
             'max_retries' => env('REDIS_MAX_RETRIES', 3),
             'backoff_algorithm' => env('REDIS_BACKOFF_ALGORITHM', 'decorrelated_jitter'),
             'backoff_base' => env('REDIS_BACKOFF_BASE', 100),

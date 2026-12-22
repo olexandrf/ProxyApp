@@ -94,3 +94,14 @@ def failure_code(outcomes: list[str]) -> str:
     if outcomes and all(Outcome(o) in _PROXY_SIDE for o in outcomes):
         return "proxy_unavailable"
     return "upstream_blocked"
+
+
+def out_of_time_code(outcomes: list[str]) -> str:
+    """Error code for a request that ran out of time before its attempts ran out.
+
+    With many attempts allowed, the deadline is what usually ends a blocked search. It must
+    still say that Google blocked it, not only that it was slow.
+    """
+    if outcomes and failure_code(outcomes) == "upstream_blocked":
+        return "upstream_blocked"
+    return "timeout"

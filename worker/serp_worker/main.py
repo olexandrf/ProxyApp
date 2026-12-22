@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 import redis.asyncio as aioredis
 from redis.exceptions import RedisError
 
-from .classify import classify, classify_exception, failure_code, sorry_ip
+from .classify import classify, classify_exception, failure_code, out_of_time_code, sorry_ip
 from .config import CONFIG, Config
 from .fetch.browser import BrowserFetcher
 from .fetch.cookie_jar import JarStore
@@ -100,7 +100,7 @@ class Worker:
         while len(res.attempts) < self.cfg.max_attempts:
             left = job.seconds_left()
             if left < self.cfg.min_attempt_time:
-                last_error = "timeout"
+                last_error = out_of_time_code([a.outcome for a in res.attempts])
                 break
             n = len(res.attempts) + 1
             try:
@@ -174,11 +174,9 @@ class Worker:
                 last_error = "proxy_unavailable"
                 break
             exclude.append(lease.session_id)
-            last_error = (
-                "timeout"
-                if outcome == Outcome.TIMEOUT and job.seconds_left() < self.cfg.min_attempt_time
-                else failure_code([a.outcome for a in res.attempts])
-            )
+            outcomes = [a.outcome for a in res.attempts]
+            ran_out = outcome == Outcome.TIMEOUT and job.seconds_left() < self.cfg.min_attempt_time
+            last_error = out_of_time_code(outcomes) if ran_out else failure_code(outcomes)
 
         if res.status == "failed":
             res.error_code = last_error

@@ -9,7 +9,7 @@ One Chromium process runs per worker. Each attempt opens its own context in that
 
 ## Job flow
 1. `BLPOP serp:jobs`; if the deadline has passed → result `expired`.
-2. Up to 3 attempts, each with a different session (`exclude_sessions`):
+2. Up to 20 attempts within the deadline, each with a different session (`exclude_sessions`):
    - `POST /v1/leases` → `proxy_url`; on 503, or if Go cannot be reached, wait `retry_after` if the deadline allows, otherwise `proxy_unavailable`. Waiting does not use up an attempt.
    - The page opens in Chromium with this session's cookie jar (`jar:{session_id}`); after `ok`/`empty`, cookies are saved whole, with domain and flags. Chromium refuses `__Secure-` cookies without them.
    - If Google shows its cookie consent page instead of results (mostly to European IPs), the worker declines optional cookies and continues on the same session. The answer is saved with the cookies.
@@ -22,7 +22,7 @@ One Chromium process runs per worker. Each attempt opens its own context in that
 ## Classification
 `captcha` (`/sorry`, 429, or a captcha form), `consent` (the consent page could not be answered), `js_challenge` (`enablejs`), `proxy_error` (502, connection drop), `proxy_auth` (407), `timeout`, `google_5xx`, `ok` / `empty` / `parse_failed`. Words on the page count only when it is not a results page, because results repeat the user's query. The worker only names the outcome; Go decides whether to penalize the session. The table is in [FLOW.md](../FLOW.md#post-v1leaseslease_idreport).
 
-If every attempt failed, the error code depends on where they failed. At least one response from Google yields `upstream_blocked` (502). If every attempt failed on the proxy side, the client gets `proxy_unavailable` (503 with `Retry-After`). If time runs out between attempts, or the last one times out with no time left, the code is `timeout` (504). An unexpected exception in the worker gives `internal_error` (502).
+If every attempt failed, the error code depends on where they failed. At least one response from Google yields `upstream_blocked` (502). If every attempt failed on the proxy side, the client gets `proxy_unavailable` (503 with `Retry-After`). If time runs out first, the code is `timeout` (504), unless Google had already answered an attempt with a block: then it is still `upstream_blocked`. An unexpected exception in the worker gives `internal_error` (502).
 
 ## Result contract
 ```json

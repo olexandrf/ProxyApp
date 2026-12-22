@@ -8,6 +8,8 @@ x-proxy-env: &proxy-env
   LISTEN_ADDR: ":8090"
   LOG_LEVEL: ${LOG_LEVEL:-info}   # debug also logs polling routes and pool picks
   ALLOWED_COUNTRIES: us,gb,de,fr
+  # A blocked search uses up to MAX_ATTEMPTS sessions, and each then cools down for 15 minutes.
+  POOL_MAX_PER_COUNTRY: 400
   PROXY_GATEWAY: rp.scrapegw.com:6060
   PROXY_USER: ${PROXY_USER:?set PROXY_USER in .env}
   PROXY_PASS: ${PROXY_PASS:?set PROXY_PASS in .env}
@@ -57,7 +59,7 @@ services:
       PROXY_SERVICE_URL: http://proxy:8090
       GOOGLE_BASE_URL: https://www.google.com
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-4}
-      MAX_ATTEMPTS: 3
+      MAX_ATTEMPTS: 20
     depends_on:
       redis: { condition: service_healthy }
       proxy: { condition: service_healthy }
@@ -85,7 +87,7 @@ services:
       SESSION_DRIVER: array
       QUEUE_CONNECTION: sync
       PROXY_SERVICE_URL: http://proxy:8090
-      SEARCH_DEFAULT_TIMEOUT: 30
+      SEARCH_DEFAULT_TIMEOUT: 120
       DEMO_API_KEY: ${DEMO_API_KEY:-sk_test_demo_key_change_me_000000000000}
     ports: ["${API_HOST_PORT:-8000}:8000"]
     depends_on:

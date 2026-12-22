@@ -152,8 +152,8 @@ idle -- max age or max uses --> retired
 
 The maintenance loop runs every two seconds, expires leases, completes cooldowns, retires
 aged or exhausted sessions, and prunes old IP and lease records. Retired sessions remain
-visible for 30 minutes. The default pool limit is 50 sessions per country; size it at about
-1.5 × workers × `WORKER_CONCURRENCY`.
+visible for 30 minutes. The default pool limit is 50 sessions per country, and `docker-compose.yml`
+raises it to 400; [SCALING.md](SCALING.md) explains the size.
 
 ## Configuration
 
@@ -174,7 +174,7 @@ Durations use Go syntax, such as `30s` or `15m`.
 | `SESSION_MAX_USES`, `MIN_REUSE_INTERVAL` | `30`, `10s` | Per-session request limits. |
 | `COOLDOWN_CAPTCHA`, `IP_PENALTY_CAPTCHA` | `15m`, `30m` | Session cooldown and blocked-IP penalty. |
 | `COOLDOWN_PROXY_ERROR`, `COOLDOWN_TIMEOUT`, `MAX_STRIKES` | `30s`, `60s`, `2` | Soft-failure policy. |
-| `POOL_MAX_PER_COUNTRY` | `50` | Per-country pool ceiling. |
+| `POOL_MAX_PER_COUNTRY` | `50` (`400` in compose) | Per-country pool ceiling. |
 | `PROBE_ECHO_URL`, `HEALTH_COUNTRY` | `http://ipinfo.io/json`, `us` | Gateway health probe. |
 | `PROBE_TIMEOUT`, `HEALTH_WINDOW` | `10s`, `20` | Probe timeout, and the number of measurements used for the status. |
 
