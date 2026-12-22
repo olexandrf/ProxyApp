@@ -29,7 +29,7 @@ class SearchApiTest extends TestCase
 
     private function fakeWorker(?array $result): void
     {
-        $this->app->instance(SearchDispatcher::class, new class($result) extends SearchDispatcher
+        $this->app->instance(SearchDispatcher::class, new readonly class($result) extends SearchDispatcher
         {
             public function __construct(private ?array $result) {}
 
