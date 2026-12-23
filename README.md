@@ -19,10 +19,14 @@ The full diagram, the path of one request, and the Redis keys are in [docs/READM
 
 ## Running in Docker
 
+You need Docker with Compose v2 and about 4 GB of memory for Docker. Nothing else is required to run the stack.
+
 ```bash
-cp .env.example .env                 # then fill in PROXY_USER / PROXY_PASS; compose will not start without them
-docker compose up -d --build         # or: make up
+cp .env.example .env                 # then fill in PROXY_USER / PROXY_PASS (the ProxyScrape credentials)
+make up                              # checks the setup, starts everything, waits until it is healthy
 ```
+
+`make up` first runs `./scripts/preflight.sh` (also available as `make preflight`). It checks that Docker is running and has enough memory, that `.env` has the proxy credentials, that ports 3000, 8000, 18090, and 5432 are free, and that the credentials work with one small request through the gateway. It also creates `.env` from `.env.example` if it is missing. Each problem comes with what to do about it, and nothing starts until they are fixed. `SKIP_PROXY_CHECK=1 make up` skips the gateway request. Without `make`: `./scripts/preflight.sh && docker compose up -d --build --wait`.
 
 `docker compose up` picks up `docker-compose.override.yml`, which is the dev setup:
 
