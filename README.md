@@ -34,7 +34,7 @@ The first start takes longer: `composer install`, `npm install`, `pip install` i
 
 A production-like run (code baked into the images, no override): `make prod` or `docker compose -f docker-compose.yml up -d --build`. It still creates the demo user and the demo API key, so it is not ready to be exposed to the internet as is.
 
-The root `.env` reaches only the variables that `docker-compose.yml` names: `PROXY_USER`, `PROXY_PASS`, `WORKER_CONCURRENCY`, `LOG_LEVEL`, `DEMO_API_KEY`, `APP_KEY`, `XDEBUG_MODE` (dev only), and the ports below. To change any other setting, add it to `environment` of that service.
+The root `.env` reaches only the variables that `docker-compose.yml` names: `PROXY_USER`, `PROXY_PASS`, `WORKER_CONCURRENCY`, `POOL_MAX_PER_COUNTRY`, `LOG_LEVEL`, `DEMO_API_KEY`, `APP_KEY`, `XDEBUG_MODE` (dev only), and the ports below. To change any other setting, add it to `environment` of that service.
 
 | Service | Address | Port in `.env` |
 |---|---|---|
@@ -77,6 +77,35 @@ curl -s 'localhost:8000/api/search?q=nothingfound' -H "X-API-Key: $KEY" | jq .se
 ```
 
 In the dashboard: Playground → Search, then Overview (feed, metrics) and Proxy & sessions (pool, gateway health, session list).
+
+## Known limitations
+
+**Most searches through the provided proxy get a captcha.** Test on 2026-12-22, US queries:
+
+| Client | Route | Captcha |
+|---|---|---|
+| Regular desktop Chrome | through the proxy | 8 of 10 |
+| Worker Chromium | through the proxy | 10 of 10 |
+| Regular desktop Chrome | direct, home connection | 0 of 5 |
+
+Even a regular browser driven by hand gets blocked through the proxy, so Google is mostly reacting to the residential exit IPs, not to the scraper. The worker's headless browser may add to it. This means `make check` can fail while the code is doing what it should. A blocked attempt is reported to Go, the session cools down or retires, the exit IP is avoided for 30 minutes, and the next attempt uses another session. When all three attempts are blocked, the client gets a clear 502 `upstream_blocked` within its timeout. When Google does return a results page, it is parsed, including results whose links Google encodes as `/goto?url=<token>`. Those are kept as Google links and marked `goto_encoded`.
+
+What would help most, in order: a second proxy provider behind the same lease interface, a hybrid HTTP mode that sends fewer browser requests per IP, and closer browser fingerprinting. See [docs/SCALING.md](docs/SCALING.md).
+
+Other gaps, also listed in SCALING.md:
+
+- Search is synchronous. `GET /api/searches/{id}` exists, but there is no async submit.
+- A job taken by a worker that then crashes is lost, and the client gets 504. A plain Redis list has no acknowledgement.
+- The Go proxy-service keeps its state in memory, so it runs as a single replica.
+
+## Design decisions
+
+- **A separate Go service owns the proxy pool.** Workers come and go, but session state, penalties, burned IPs, and the gateway circuit breaker have to be shared and consistent. One process with in-memory state and a mutex is the simplest correct choice, and the HTTP lease/report contract lets that state move to Redis later without changing the workers. Workers report facts (`captcha`, `timeout`, …) and Go decides what they mean, so the block policy lives in one place. Google traffic does not pass through Go, so it is not on the data path.
+- **Python with headless Chromium, not plain HTTP.** Google answers clients without JavaScript with an `enablejs` interstitial, and the result markup is rendered by scripts. A real browser is the most reliable option, and Playwright is the most mature way to drive one from Python. It costs memory and CPU, so the worker blocks images, fonts, and media, keeps one Chromium per process, and stores cookies per session. A hybrid mode (browser only to warm up a session, then HTTP) is the next step.
+- **A synchronous API over Redis.** The client makes one call and gets the SERP back, which is what the task asks for and the easiest to use. Laravel pushes a job to a Redis list and `BLPOP`s its result key, so the API itself stays stateless and can scale horizontally. The cost is one PHP process per waiting search, which is the reason for Octane or an async mode at higher load.
+- **Laravel for the API, with Postgres.** Auth, API keys, rate limits, validation, and request history are ordinary web-app work, and Laravel covers them out of the box. Only Laravel touches Postgres. Workers and Go meet the rest of the system through Redis and HTTP, so each part can be replaced on its own.
+- **Next.js dashboard as a BFF.** The browser never sees the Sanctum token or the API key. Next.js route handlers call Laravel on the server. Polling instead of websockets keeps it simple at this scale.
+- **Errors clients can act on.** Every failure maps to one JSON format and a status code: 502 when Google blocked or the parser failed, 503 with `Retry-After` when no proxy is available, 504 on timeout. A client can tell "retry later" from "this query is broken".
 
 ## Tests
 

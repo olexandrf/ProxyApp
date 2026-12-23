@@ -45,7 +45,7 @@ The API is stateless, workers are added with `docker compose up --scale worker=N
 
 - Services talk through two contracts: JSON in Redis and the Go HTTP API. Both are described in the per-component docs.
 - The worker reports only facts; penalty rules live in Go. Changing them means changing one place.
-- Tests: Go (`go test -race`, fake clocks), the worker (pytest against saved HTML pages), Laravel (feature tests with a stand-in worker; they do not run yet, see [Tests](../README.md#tests)).
+- Tests: Go (`go test -race`, fake clocks), the worker (pytest against saved HTML pages), Laravel (feature tests with a stand-in worker, on in-memory SQLite; see [Tests](../README.md#tests)).
 
 ## Resilience
 

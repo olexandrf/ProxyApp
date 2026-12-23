@@ -11,6 +11,7 @@ x-proxy-env: &proxy-env
   PROXY_GATEWAY: rp.scrapegw.com:6060
   PROXY_USER: ${PROXY_USER:?set PROXY_USER in .env}
   PROXY_PASS: ${PROXY_PASS:?set PROXY_PASS in .env}
+  POOL_MAX_PER_COUNTRY: ${POOL_MAX_PER_COUNTRY:-50}   # about 1.5 × workers × WORKER_CONCURRENCY
 
 services:
   postgres:
