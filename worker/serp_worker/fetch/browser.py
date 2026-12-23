@@ -39,6 +39,49 @@ SETTLED_SELECTOR = f"#rso a h3, #search a h3, #captcha-form, #topstuff:not(:empt
 # Playwright reads a timeout of 0 as "no limit", so a spent budget still waits this long.
 MIN_WAIT_MS = 500
 
+# Chromium's new headless mode (channel="chromium") is the full browser without a window. The
+# default headless shell is a separate build that announces itself: HeadlessChrome in the user
+# agent and the sec-ch-ua header, navigator.webdriver true, no window.chrome, no plugins.
+# AutomationControlled is what sets navigator.webdriver.
+LAUNCH_ARGS = ["--disable-dev-shm-usage", "--disable-blink-features=AutomationControlled"]
+
+# The time zone of a typical visitor from each proxy country (ALLOWED_COUNTRIES in Go).
+# The exact exit city is not known, so US sessions get the most populous US time zone.
+TIMEZONES = {"us": "America/New_York", "gb": "Europe/London", "de": "Europe/Berlin", "fr": "Europe/Paris"}
+
+# A full HD screen. The page area is smaller than the screen, as under real browser bars.
+SCREEN = {"width": 1920, "height": 1080}
+VIEWPORT = {"width": 1920, "height": 960}
+
+
+def user_agent(browser_version: str) -> str:
+    """Chrome's user agent for this build, without the "Headless" that headless mode adds.
+
+    Like real Chrome, it carries only the major version. Linux matches navigator.platform
+    and the sec-ch-ua-platform header, which the user agent does not change.
+    """
+    major = browser_version.split(".")[0]
+    return f"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+
+
+def visitor_context(gl: str, hl: str, browser_version: str) -> dict:
+    """Context options for a visitor from the proxy country: locale, time zone, screen, headers."""
+    lang = hl.split("-")[0].lower() or "en"
+    locale = hl if "-" in hl else f"{lang}-{gl.upper()}"
+    return {
+        "locale": locale,
+        "timezone_id": TIMEZONES.get(gl.lower(), "UTC"),
+        "screen": SCREEN,
+        "viewport": VIEWPORT,
+        "user_agent": user_agent(browser_version),
+    }
+
+
+def accept_language(locale: str) -> str:
+    """What Chrome sends for one UI language: "en-US,en;q=0.9". Playwright sends the locale alone."""
+    lang = locale.split("-")[0]
+    return locale if lang == locale else f"{locale},{lang};q=0.9"
+
 
 @dataclass
 class Page:
@@ -60,11 +103,20 @@ def proxy_settings(proxy_url: str) -> dict:
     }
 
 
-async def block_heavy_resources(route: Route) -> None:
-    if route.request.resource_type in BLOCKED_RESOURCES:
-        await route.abort()
-    else:
-        await route.continue_()
+def request_router(locale: str):
+    """Blocks images, fonts and media, and sends Chrome's Accept-Language with everything else.
+
+    The header has to be set here: the context's locale overrides extra_http_headers.
+    """
+    language = accept_language(locale)
+
+    async def route_request(route: Route) -> None:
+        if route.request.resource_type in BLOCKED_RESOURCES:
+            await route.abort()
+        else:
+            await route.continue_(headers={**route.request.headers, "accept-language": language})
+
+    return route_request
 
 
 async def add_cookies(ctx: BrowserContext, cookies: list[dict]) -> None:
@@ -146,13 +198,13 @@ class BrowserFetcher:
             if self._playwright is None:
                 self._playwright = await async_playwright().start()
             # The proxy is set per context; --disable-dev-shm-usage keeps Chromium alive with
-            # Docker's small /dev/shm.
-            self._browser = await self._playwright.chromium.launch(headless=True, args=["--disable-dev-shm-usage"])
+            # Docker's small /dev/shm. See LAUNCH_ARGS for the rest.
+            self._browser = await self._playwright.chromium.launch(headless=True, channel="chromium", args=LAUNCH_ARGS)
             log.info("chromium %s started", self._browser.version)
             return self._browser
 
     async def fetch(
-        self, url: str, proxy_url: str, cookies: list[dict], timeout: float, hl: str
+        self, url: str, proxy_url: str, cookies: list[dict], timeout: float, hl: str, gl: str = "us"
     ) -> tuple[Page, list[dict]]:
         """Opens url through the proxy session.
 
@@ -168,9 +220,10 @@ class BrowserFetcher:
             return max(MIN_WAIT_MS, timeout * 1000 - elapsed_ms())
 
         browser = await self._running_browser()
-        ctx = await browser.new_context(proxy=proxy_settings(proxy_url), locale=hl)
+        options = visitor_context(gl, hl, browser.version)
+        ctx = await browser.new_context(proxy=proxy_settings(proxy_url), **options)
         try:
-            await ctx.route("**/*", block_heavy_resources)
+            await ctx.route("**/*", request_router(options["locale"]))
             if cookies:
                 await add_cookies(ctx, cookies)
             page = await ctx.new_page()

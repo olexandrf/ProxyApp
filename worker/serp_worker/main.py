@@ -117,7 +117,7 @@ class Worker:
 
             cookies = await self.jars.get(lease.session_id)
             page_timeout = min(self.cfg.attempt_timeout, job.seconds_left())
-            page, jar = await self.browser.fetch(url, lease.proxy_url, cookies, page_timeout, job.hl)
+            page, jar = await self.browser.fetch(url, lease.proxy_url, cookies, page_timeout, job.hl, gl=job.gl)
             mode = "browser"
             outcome = classify_exception(page.error) if page.error else classify(page.status, page.url, page.body)
 

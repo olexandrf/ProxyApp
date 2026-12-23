@@ -97,7 +97,7 @@ class FakeProxy:
 class HangingBrowser:
     """Every page load runs into its timeout, without really waiting."""
 
-    async def fetch(self, url, proxy_url, cookies, timeout, hl):
+    async def fetch(self, url, proxy_url, cookies, timeout, hl, gl="us"):
         return Page(0, url, "", int(timeout * 1000), 0, TimeoutError("Timeout exceeded")), []
 
     async def start(self):
