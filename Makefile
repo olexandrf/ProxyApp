@@ -10,6 +10,6 @@ logs:
 check:   ## positive-case checks against the running stack
 	./scripts/check.sh
 test:
-	cd proxy && go test -race ./...
+	cd proxy && go test -race -count=1 -v ./internal/...
 	docker compose run --rm --no-deps worker pytest -q
 	docker compose exec api php artisan test

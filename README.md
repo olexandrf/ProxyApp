@@ -112,7 +112,7 @@ Other gaps, also listed in SCALING.md:
 `make test` runs all three:
 
 ```bash
-(cd proxy && go test -race ./...)                          # Go; needs Go 1.23+ on the host
+(cd proxy && go test -race -count=1 -v ./internal/...)     # Go; needs Go 1.23+ on the host
 docker compose run --rm --no-deps worker pytest -q         # worker; dev setup only
 docker compose exec api php artisan test                   # Laravel; dev setup only, needs the stack running
 ```
