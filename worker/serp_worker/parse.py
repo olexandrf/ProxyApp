@@ -5,6 +5,7 @@ attributes (h3 inside a link, data-hveid containers, data-q, /search? links) wit
 fallback chains.
 """
 
+import re
 from urllib.parse import parse_qs, urljoin, urlparse
 
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
@@ -13,6 +14,9 @@ from selectolax.lexbor import LexborNode as Node
 GOOGLE = "https://www.google.com"
 
 EMPTY_MARKERS = ("did not match any documents", "no results found for")
+
+# A bare host in a cite, as in "wikihome.example.com › compare".
+_HOST = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+(\s|$)", re.I)
 
 
 def _text(node: Node | None) -> str:
@@ -51,6 +55,37 @@ def resolve_link(href: str) -> tuple[str, str]:
     return href, "unresolved"
 
 
+def _result_block(h3: Node) -> Node:
+    """The largest ancestor that holds this title and no other: the whole result."""
+    cur = h3
+    while cur.parent is not None and cur.parent.tag != "body" and len(cur.parent.css("h3")) == 1:
+        cur = cur.parent
+    return cur
+
+
+def _looks_like_address(text: str) -> bool:
+    """A cite that shows where the result leads. Videos and forums put view or comment counts there."""
+    return text.startswith(("http://", "https://")) or "›" in text or bool(_HOST.match(text))
+
+
+def _host(link: str) -> str:
+    host = urlparse(link).hostname or ""
+    return host.removeprefix("www.")
+
+
+def _host_of_address(text: str) -> str:
+    """runrepeat.com from "https://runrepeat.com › guides › best-running-shoes"."""
+    first = text.split("›")[0].strip()
+    return _host(first if "://" in first else f"https://{first}")
+
+
+def _displayed(link: str) -> str:
+    """Google's way of showing an address: "www.youtube.com › watch"."""
+    u = urlparse(link)
+    first = next((part for part in u.path.split("/") if part), "")
+    return f"{u.hostname} › {first}" if first else (u.hostname or "")
+
+
 def parse_organic(tree: HTMLParser) -> list[dict]:
     results, seen = [], set()
     root = tree.css_first("#rso") or tree.css_first("#search") or tree.body
@@ -66,6 +101,14 @@ def parse_organic(tree: HTMLParser) -> list[dict]:
         if source == "unresolved" or link in seen:
             continue
         seen.add(link)
+        result = _result_block(h3)
+        if source == "goto_encoded":
+            # Videos keep the target in data-curl; ordinary web results have no full address
+            # anywhere on the page, only the Google link and the breadcrumb in <cite>.
+            curl = result.css_first("[data-curl]")
+            target = curl.attributes.get("data-curl") or "" if curl is not None else ""
+            if target.startswith(("http://", "https://")):
+                link, source = target, "data_curl"
         block = _ancestor(h3, lambda n: "data-hveid" in n.attributes) or a.parent
         snippet_node = None
         if block is not None:
@@ -74,13 +117,20 @@ def parse_organic(tree: HTMLParser) -> list[dict]:
                 or block.css_first('div[style*="line-clamp"]')
                 or block.css_first(".VwiC3b")
             )
-        cite = (block.css_first("cite") if block is not None else None) or a.css_first("cite")
+        cites = [_text(c) for c in result.css("cite")] or [_text(a.css_first("cite"))]
+        address = next((c for c in cites if _looks_like_address(c)), "")
+        if source == "goto_encoded":
+            displayed, domain = address, _host_of_address(address) if address else ""
+        else:
+            displayed, domain = address or _displayed(link), _host(link)
         results.append(
             {
                 "position": len(results) + 1,
                 "title": _text(h3),
                 "link": link,
-                "displayed_link": _text(cite),
+                "displayed_link": displayed,
+                "domain": domain,
+                "source": _text(result.css_first(".VuuXrf")),
                 "link_source": source,
                 "snippet": _text(snippet_node),
             }
@@ -96,12 +146,15 @@ def parse_ads(tree: HTMLParser) -> list[dict]:
         if a is None or heading is None:
             continue
         display = block.css_first(".x2VHCd") or block.css_first("cite")
-        desc = block.css_first(".MUxGbd") or block.css_first("[data-content-feature]")
+        desc = block.css_first(".p4wth") or block.css_first(".MUxGbd") or block.css_first("[data-content-feature]")
+        # The ad's own address is in data-pcu; the href is Google's click-tracking link.
+        pcu = next((n.attributes.get("data-pcu") or "" for n in block.css("[data-pcu]")), "")
+        link = pcu if pcu.startswith(("http://", "https://")) else resolve_link(a.attributes.get("href") or "")[0]
         ads.append(
             {
                 "position": len(ads) + 1,
                 "title": _text(heading),
-                "link": a.attributes.get("href") or "",
+                "link": urljoin(GOOGLE, link),
                 "displayed_link": _text(display),
                 "description": _text(desc),
             }
@@ -110,10 +163,12 @@ def parse_ads(tree: HTMLParser) -> list[dict]:
 
 
 def parse_related_questions(tree: HTMLParser) -> list[dict]:
+    """People also ask. The block around the questions carries the user's own query in
+    data-initq, and each question repeats data-q on inner nodes, so only the pairs count."""
     out, seen = [], set()
-    for node in tree.css("[data-q], .related-question-pair, [data-initq]"):
-        q = node.attributes.get("data-q") or node.attributes.get("data-initq") or _text(node)
-        q = (q or "").strip()
+    nodes = tree.css(".related-question-pair[data-q]") or tree.css("[data-initq] [data-q]")
+    for node in nodes:
+        q = " ".join((node.attributes.get("data-q") or "").split())
         if q and q not in seen:
             seen.add(q)
             out.append({"question": q})
@@ -126,10 +181,13 @@ def parse_related_searches(tree: HTMLParser) -> list[dict]:
         href = a.attributes.get("href") or ""
         if not href.startswith("/search?"):
             continue
-        q = (parse_qs(urlparse(href).query).get("q") or [""])[0] or _text(a)
+        qs = parse_qs(urlparse(href).query)
+        if "start" in qs:
+            continue  # the page numbers and "Next" at the bottom
+        q = (qs.get("q") or [""])[0] or _text(a)
         if q and q not in seen:
             seen.add(q)
-            out.append({"query": q, "link": href})
+            out.append({"query": q, "link": urljoin(GOOGLE, href)})
     return out
 
 

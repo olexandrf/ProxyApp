@@ -94,10 +94,44 @@ def test_resolve_link():
 
 def test_results_with_encoded_links_are_kept():
     org = parse_serp(read("serp_goto_encoded.html"))["organic_results"]
-    assert [r["title"] for r in org] == ["Coffee Grinder Guide", "Coffee Grinder Video"]
-    assert {r["link_source"] for r in org} == {"goto_encoded"}
-    assert org[1]["link"] == "https://www.google.com/goto?url=CAESexampleTokenTwo&gsessionid=abc123"
-    assert org[0]["displayed_link"] == "https://grinders.example.com › guide" and org[0]["snippet"]
+    assert [r["title"] for r in org] == ["Coffee Grinder Guide", "Coffee Grinder Video", "Which grinder do you use?"]
+    guide, video, thread = org
+
+    # A web result: only the Google link, but the breadcrumb gives the domain.
+    assert guide["link"] == "https://www.google.com/goto?url=CAESexampleTokenOne_-1"
+    assert guide["link_source"] == "goto_encoded"
+    assert guide["displayed_link"] == "https://grinders.example.com › guide"
+    assert guide["domain"] == "grinders.example.com" and guide["source"] == "Grinder Guide" and guide["snippet"]
+
+
+def test_videos_get_their_address_from_data_curl():
+    video = parse_serp(read("serp_goto_encoded.html"))["organic_results"][1]
+    assert video["link"] == "https://www.youtube.com/watch?v=abcdefghijk" and video["link_source"] == "data_curl"
+    # The cite holds the view count, which is not an address.
+    assert video["displayed_link"] == "www.youtube.com › watch"
+    assert video["domain"] == "youtube.com" and video["source"] == "YouTube · Grinder Channel"
+
+
+def test_counts_in_cite_are_not_an_address():
+    thread = parse_serp(read("serp_goto_encoded.html"))["organic_results"][2]
+    assert thread["link_source"] == "goto_encoded"
+    assert thread["displayed_link"] == "" and thread["domain"] == ""
+    assert thread["source"] == "Reddit · r/coffee"
+
+
+def test_extras_on_a_current_page():
+    p = parse_serp(read("serp_goto_encoded.html"))
+    # The People-also-ask block carries the query itself in data-initq, and answers repeat data-q.
+    assert p["related_questions"] == [
+        {"question": "Is a burr grinder worth it?"},
+        {"question": "How long does a grinder last?"},
+    ]
+    # Page numbers and "Next" are not related searches.
+    assert [r["query"] for r in p["related_searches"]] == ["coffee grinder electric", "coffee grinder manual"]
+    assert p["related_searches"][0]["link"].startswith("https://www.google.com/search?q=coffee+grinder+electric")
+    (ad,) = p["ads"]
+    assert ad["title"] == "Grinders On Sale" and ad["link"] == "https://grinders.example.com/"
+    assert ad["description"] == "Free shipping on every burr grinder this week."
 
 
 def test_failure_code_blames_proxy_only_when_google_never_answered():

@@ -17,7 +17,7 @@ class Config:
     min_attempt_time: float = float(os.getenv("MIN_ATTEMPT_TIME", "3"))
     result_ttl: int = int(os.getenv("RESULT_TTL", "120"))
     raw_ttl: int = int(os.getenv("RAW_HTML_TTL", "86400"))
-    parser_version: str = "2026.12.2"
+    parser_version: str = "2026.12.3"
 
     jobs_key: str = "serp:jobs"
     result_key: str = "serp:result:{id}"

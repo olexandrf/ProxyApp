@@ -84,15 +84,25 @@ In the dashboard: Playground → Search, then Overview (feed, metrics) and Proxy
 
 ## Known limitations
 
-**Most searches through the provided proxy get a captcha.** Test on 2026-12-22, US queries:
+**About half of the attempts through the provided proxy get a captcha.** The retries hide most of it: after the browser fixes on 2026-12-23, 19 of 20 API searches succeeded (US queries). That took 37 attempts: 19 returned results and 18 hit a captcha. Before those fixes, every attempt was blocked.
 
 | Client | Route | Captcha |
 |---|---|---|
-| Regular desktop Chrome | through the proxy | 8 of 10 |
-| Worker Chromium | through the proxy | 10 of 10 |
-| Regular desktop Chrome | direct, home connection | 0 of 5 |
+| Regular desktop Chrome | through the proxy | 8 of 10 (2026-12-22) |
+| Worker Chromium, default headless shell | through the proxy | 10 of 10 (2026-12-22) |
+| Worker Chromium, new headless mode, matched to the exit country | through the proxy | 18 of 37 (2026-12-23) |
+| Regular desktop Chrome | direct, home connection | 0 of 5 (2026-12-22) |
 
-Even a regular browser driven by hand gets blocked through the proxy, so Google is mostly reacting to the residential exit IPs, not to the scraper. The worker's headless browser may add to it. This means `make check` can fail while the code is doing what it should. A blocked attempt is reported to Go, the session cools down or retires, the exit IP is avoided for 30 minutes, and the next attempt uses another session. When all three attempts are blocked, the client gets a clear 502 `upstream_blocked` within its timeout. When Google does return a results page, it is parsed, including results whose links Google encodes as `/goto?url=<token>`. Those are kept as Google links and marked `goto_encoded`.
+The default headless browser gave itself away (`HeadlessChrome` in the user agent, `navigator.webdriver`, UTC time zone). The worker now runs Chromium's new headless mode, with the locale, time zone, and screen of a visitor from the proxy country (`worker/serp_worker/fetch/browser.py`). The rest of the blocks come from the exit IPs: even a regular Chrome is blocked through this proxy. So `make check` can still fail on a bad run. A blocked attempt is reported to Go, the session cools down or retires, the exit IP is avoided for 30 minutes, and the next attempt uses another session. When all three attempts are blocked, the client gets a clear 502 `upstream_blocked` within its timeout.
+
+**Google hides the address of ordinary web results.** In current results pages, a result links to `https://www.google.com/goto?url=<token>`, and the token is encrypted. That link leads to the site, but the full address is not on the page. The parser returns what can be known (`link_source` says which case it is):
+
+- Videos keep their address in the page, so they get the real link (`data_curl`), for example `https://www.youtube.com/watch?v=…`.
+- Web results keep the Google link (`goto_encoded`), plus `domain` and Google's breadcrumb in `displayed_link`, for example `runrepeat.com` and `https://runrepeat.com › guides › best-running-shoes`.
+- Forum results (Reddit, Quora) show a comment count instead of an address, so only `source` (`Reddit · r/coffee`) identifies them.
+- Ads have their real address in the page (`data-pcu`), so their `link` points to the advertiser.
+
+Following each `/goto` link through the same proxy session may reveal the address as a redirect. That is not tested yet, and it would cost one more request per result.
 
 What would help most, in order: a second proxy provider behind the same lease interface, a hybrid HTTP mode that sends fewer browser requests per IP, and closer browser fingerprinting. See [docs/SCALING.md](docs/SCALING.md).
 

@@ -17,7 +17,7 @@ Laravel 13, PHP 8.5, Postgres 16, Redis (predis), Sanctum (dashboard tokens).
 ```json
 {"search_metadata": {"id","status":"success|empty","total_time_ms","cached","attempts","session_id","fetch_mode","created_at"},
  "search_parameters": {"q","country","hl","page"},
- "organic_results": [{"position","title","link","displayed_link","link_source","snippet"}],
+ "organic_results": [{"position","title","link","displayed_link","domain","source","link_source","snippet"}],
  "ads": [{"position","title","link","displayed_link","description"}],
  "related_questions": [{"question"}], "related_searches": [{"query","link"}]}
 ```
