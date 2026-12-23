@@ -506,31 +506,44 @@ type SessionView struct {
 	Bytes            int64        `json:"bytes"`
 }
 
-func (m *Manager) ListSessions(state, country string, limit int) ([]SessionView, int) {
+// SessionPage is one page of the session list, newest first. Total counts every session
+// that matches the filter, on all pages; Next is nil on the last page.
+type SessionPage struct {
+	Items []SessionView
+	Total int
+	Next  *SessionCursor
+}
+
+// ListSessions returns up to limit sessions (all of them when limit <= 0) that match the
+// filter, newest first, starting after the cursor when one is given.
+func (m *Manager) ListSessions(state, country string, limit int, after *SessionCursor) SessionPage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := m.clk.Now()
 	m.sweepExpiredLocked(now)
 
-	var out []SessionView
-	for _, s := range sortedByCreated(m.sessions) {
+	sessions := sortedByCreated(m.sessions)
+	page := SessionPage{Items: []SessionView{}}
+	// Newest first: walk the oldest-first order backwards.
+	for i := len(sessions) - 1; i >= 0; i-- {
+		s := sessions[i]
 		if (state != "" && string(s.State) != state) || (country != "" && s.Country != country) {
 			continue
 		}
-		out = append(out, m.sessionViewLocked(s, now))
+		page.Total++
+		if after != nil && !after.olderThan(s) {
+			continue
+		}
+		if limit > 0 && len(page.Items) == limit {
+			if page.Next == nil {
+				last := page.Items[len(page.Items)-1]
+				page.Next = &SessionCursor{CreatedAt: last.CreatedAt, ID: last.ID}
+			}
+			continue
+		}
+		page.Items = append(page.Items, m.sessionViewLocked(s, now))
 	}
-	total := len(out)
-	// Newest first.
-	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-		out[i], out[j] = out[j], out[i]
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	if out == nil {
-		out = []SessionView{}
-	}
-	return out, total
+	return page
 }
 
 func (m *Manager) sessionViewLocked(s *Session, now time.Time) SessionView {

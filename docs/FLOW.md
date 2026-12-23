@@ -82,8 +82,10 @@ remembered; otherwise the usual penalty applies.
 
 ### Read Endpoints
 
-- `GET /v1/sessions?state=&country=&limit=` (200 by default, 1000 at most) returns session state, reason, IP, lifetime,
-  counters, lease holder, p50 latency, and bytes. `proxy_url` is never listed.
+- `GET /v1/sessions?state=&country=&limit=&cursor=` (200 by default, 1000 at most) returns session state, reason, IP, lifetime,
+  counters, lease holder, p50 latency, and bytes, newest first. `proxy_url` is never listed. The response is
+  `{"items", "total", "next_cursor"}`: pass `next_cursor` back as `cursor` for the next page; it is `null` on the
+  last page, and a malformed cursor gets 400 `invalid_cursor`. `total` counts every match, on all pages.
 - `GET /v1/stats` returns state and country counts, a rolling five-minute window, IP
   penalties, probe costs, and lifetime totals.
 - `GET /v1/endpoint/health` returns gateway status, success rate, latency, consecutive

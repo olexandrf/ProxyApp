@@ -158,7 +158,7 @@ func TestCaptchaCoolsWhenEnoughLifeRemains(t *testing.T) {
 	// After the cooldown the session is idle again.
 	clk.Advance(15 * time.Minute)
 	m.Sweep()
-	items, _ := m.ListSessions("", "", 0)
+	items := m.ListSessions("", "", 0, nil).Items
 	if items[0].State != StateIdle {
 		t.Fatalf("want idle after cooldown, got %s", items[0].State)
 	}
@@ -320,8 +320,70 @@ func TestMaxAgeRetiresIdleSession(t *testing.T) {
 	report(t, m, l.LeaseID, OutcomeOK, "")
 	clk.Advance(39*time.Minute + 30*time.Second) // < 60s (lease TTL) left
 	m.Sweep()
-	items, _ := m.ListSessions("retired", "", 0)
+	items := m.ListSessions("retired", "", 0, nil).Items
 	if len(items) != 1 || *items[0].Reason != RetireMaxAge {
 		t.Fatalf("want one session retired by max_age, got %+v", items)
+	}
+}
+
+func TestSessionListPagesWithACursor(t *testing.T) {
+	m, clk, _ := newTestManager(t)
+	// Five sessions: three created at the same instant (the id breaks the tie), two later.
+	var ids []string
+	for range 3 {
+		ids = append(ids, lease(t, m, "us", ids...).SessionID)
+	}
+	clk.Advance(time.Second)
+	ids = append(ids, lease(t, m, "de").SessionID)
+	clk.Advance(time.Second)
+	ids = append(ids, lease(t, m, "de", ids[3]).SessionID)
+
+	all := m.ListSessions("", "", 0, nil)
+	if all.Total != 5 || len(all.Items) != 5 || all.Next != nil {
+		t.Fatalf("want all 5 on one page, got %d of %d, next %v", len(all.Items), all.Total, all.Next)
+	}
+
+	var seen []string
+	var after *SessionCursor
+	var newest string
+	for pages := 0; ; pages++ {
+		page := m.ListSessions("", "", 2, after)
+		if wantTotal := 5 + min(pages, 1); page.Total != wantTotal {
+			t.Fatalf("page %d: total %d, want %d", pages+1, page.Total, wantTotal)
+		}
+		for _, s := range page.Items {
+			seen = append(seen, s.ID)
+		}
+		if page.Next == nil {
+			if pages != 2 {
+				t.Fatalf("want 3 pages, got %d", pages+1)
+			}
+			break
+		}
+		// The cursor survives the trip through the URL.
+		token := page.Next.Encode()
+		if after, _ = DecodeSessionCursor(token); after == nil {
+			t.Fatalf("cursor %q did not decode", token)
+		}
+		// A session created between pages goes to the front and does not shift the rest.
+		if pages == 0 {
+			clk.Advance(time.Second)
+			newest = lease(t, m, "de", ids[3:]...).SessionID
+		}
+	}
+	want := make([]string, 0, 5)
+	for _, s := range all.Items {
+		want = append(want, s.ID)
+	}
+	if strings.Join(seen, ",") != strings.Join(want, ",") {
+		t.Fatalf("pages gave %v, want %v", seen, want)
+	}
+
+	de := m.ListSessions("", "de", 1, nil)
+	if de.Total != 3 || len(de.Items) != 1 || de.Items[0].ID != newest || de.Next == nil {
+		t.Fatalf("country filter: got %+v", de)
+	}
+	if _, err := DecodeSessionCursor("not a cursor"); err == nil {
+		t.Fatal("a malformed cursor was accepted")
 	}
 }

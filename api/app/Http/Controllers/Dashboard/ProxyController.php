@@ -18,7 +18,7 @@ class ProxyController extends Controller
 
     public function sessions(Request $request): JsonResponse
     {
-        return $this->proxyService->get('/v1/sessions', $request->only('state', 'country', 'limit'));
+        return $this->proxyService->get('/v1/sessions', $request->only('state', 'country', 'limit', 'cursor'));
     }
 
     public function health(): JsonResponse

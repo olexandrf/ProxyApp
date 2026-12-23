@@ -109,8 +109,18 @@ func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	items, total := s.Manager.ListSessions(q.Get("state"), strings.ToLower(q.Get("country")), limit)
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+	after, err := DecodeSessionCursor(q.Get("cursor"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_cursor", "cursor must be a next_cursor value from an earlier page")
+		return
+	}
+	page := s.Manager.ListSessions(q.Get("state"), strings.ToLower(q.Get("country")), limit, after)
+	var next *string
+	if page.Next != nil {
+		token := page.Next.Encode()
+		next = &token
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": page.Items, "total": page.Total, "next_cursor": next})
 }
 
 func (s *Server) getStats(w http.ResponseWriter, _ *http.Request) {

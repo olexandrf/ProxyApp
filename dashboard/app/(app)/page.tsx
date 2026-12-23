@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { fmtAgo, fmtMs, fmtPct, useNow, usePoll } from "@/lib/client";
 import { Badge } from "@/lib/badge";
+import { Pager, cursorParam, useCursorPages } from "@/lib/pager";
 
 type Stats = {
   window_minutes: number; total: number; pending: number; success_rate: number | null;
@@ -15,12 +16,15 @@ type Req = {
   latency_ms: number | null; attempts_count: number; final_session_id: string | null; fetch_mode: string | null;
   cache_hit: boolean; created_at: string;
 };
+type ReqPage = { data: Req[]; next_cursor: string | null };
 type Workers = { queue_depth: number; workers: Record<string, string>[] };
 
 export default function Overview() {
   const now = useNow();
   const stats = usePoll<Stats>("stats?window=15", 3000);
-  const reqs = usePoll<Req[]>("requests?limit=30", 2000);
+  const pages = useCursorPages();
+  const reqs = usePoll<ReqPage>(`requests?limit=20${cursorParam(pages.cursor)}`, 2000);
+  const rows = reqs.data?.data || [];
   const workers = usePoll<Workers>("workers", 5000);
   const s = stats.data;
   const max = Math.max(1, ...(s?.series || []).map((b) => b.ok + b.failed));
@@ -77,7 +81,7 @@ export default function Overview() {
             <tr><th>When</th><th>Query</th><th>Country</th><th>Status</th><th>Attempts</th><th>Latency</th><th>Mode</th><th>Session</th><th>Source</th></tr>
           </thead>
           <tbody>
-            {(reqs.data || []).map((r) => (
+            {rows.map((r) => (
               <tr key={r.id}>
                 <td className="muted">{fmtAgo(r.created_at, now)}</td>
                 <td><Link href={`/requests/${r.id}`}>{r.query}</Link></td>
@@ -90,11 +94,16 @@ export default function Overview() {
                 <td className="muted">{r.source}</td>
               </tr>
             ))}
-            {reqs.data && reqs.data.length === 0 && (
-              <tr><td colSpan={9} className="muted">No searches yet. Try the <Link href="/playground">playground</Link>.</td></tr>
+            {reqs.data && rows.length === 0 && (
+              <tr><td colSpan={9} className="muted">
+                {pages.page === 1
+                  ? <>No searches yet. Try the <Link href="/playground">playground</Link>.</>
+                  : "No older searches."}
+              </td></tr>
             )}
           </tbody>
         </table>
+        <Pager pages={pages} next={reqs.data?.next_cursor} shown={rows.length} unit="searches" />
       </div>
     </>
   );

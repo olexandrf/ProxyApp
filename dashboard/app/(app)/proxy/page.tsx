@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { fmtAgo, fmtBytes, fmtLeft, fmtMs, fmtPct, useNow, usePoll } from "@/lib/client";
 import { Badge } from "@/lib/badge";
+import { Pager, cursorParam, useCursorPages } from "@/lib/pager";
 
 type Health = {
   status: string; reason: string | null; success_rate: number | null; p50_ms: number; p95_ms: number;
@@ -28,7 +29,10 @@ export default function ProxyPage() {
   const health = usePoll<Health>("proxy/health", 3000);
   const stats = usePoll<ProxyStats>("proxy/stats", 3000);
   const [state, setState] = useState("");
-  const sessions = usePoll<{ items: Session[]; total: number }>(`proxy/sessions?limit=100${state ? `&state=${state}` : ""}`, 2500);
+  const pages = useCursorPages();
+  const sessions = usePoll<{ items: Session[]; total: number; next_cursor: string | null }>(
+    `proxy/sessions?limit=50${state ? `&state=${state}` : ""}${cursorParam(pages.cursor)}`, 2500);
+  const rows = sessions.data?.items || [];
   const h = health.data;
   const st = stats.data;
   const maxLat = Math.max(1, ...(h?.history || []).map((x) => x.latency_ms));
@@ -86,7 +90,7 @@ export default function ProxyPage() {
       <div className="card">
         <div className="row" style={{ justifyContent: "space-between" }}>
           <h2>Sessions ({sessions.data?.total ?? 0})</h2>
-          <select value={state} onChange={(e) => setState(e.target.value)}>
+          <select value={state} onChange={(e) => { setState(e.target.value); pages.latest(); }}>
             <option value="">all states</option>
             {STATES.map((s) => <option key={s}>{s}</option>)}
           </select>
@@ -97,7 +101,7 @@ export default function ProxyPage() {
               <th>Uses / ok / strikes</th><th>p50</th><th>Leased by</th><th>Last used</th></tr>
           </thead>
           <tbody>
-            {(sessions.data?.items || []).map((s) => (
+            {rows.map((s) => (
               <tr key={s.id}>
                 <td className="mono">{s.id}</td>
                 <td>{s.country}</td>
@@ -111,8 +115,12 @@ export default function ProxyPage() {
                 <td className="muted">{fmtAgo(s.last_used_at, now)}</td>
               </tr>
             ))}
+            {sessions.data && rows.length === 0 && (
+              <tr><td colSpan={10} className="muted">{pages.page === 1 ? "No sessions yet." : "No older sessions."}</td></tr>
+            )}
           </tbody>
         </table>
+        <Pager pages={pages} next={sessions.data?.next_cursor} shown={rows.length} total={sessions.data?.total} unit="sessions" />
       </div>
     </>
   );
